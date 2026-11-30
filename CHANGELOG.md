@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-11-30 — The WOPR link
+
 ### Added
 - **The WOPR link.** Results from GTNW Chess's "Board Games" arcade (the WOPR) now count in a campaign (private
   edition). The game reads `play.wopr_link` from the Games DB in the background when a campaign starts or loads and at
