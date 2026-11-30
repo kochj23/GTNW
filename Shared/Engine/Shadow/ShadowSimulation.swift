@@ -57,6 +57,7 @@ extension GameEngine {
         adoptOwnColonies()   // 3.28.2
         gameState?.shadow.empireAtStart = gameState.map(EmpireModel.baseline)   // 3.29.0: goals met at the start don't count
         requestWorldBrief()   // 3.29.0: modern games read the real world's week (background, never blocks)
+        requestWOPRLink()     // the WOPR link: counts arcade results from now (background, never blocks)
         offerAntarcticName()   // 3.36.0: a name given Antarctica in an earlier game
     }
 
@@ -106,6 +107,7 @@ extension GameEngine {
         processLandMarket()      // 3.29.0: rival bids, auctions, powers selling land they want rid of
         processClaimCampaign()   // 3.29.0: one flag (or a few) a turn until the campaign is done
         processWorldBrief()      // 3.29.0: real-world cyber news in modern games
+        requestWOPRLink()        // the WOPR link: arcade results, applied when the fetch lands
         processOutbreaks()       // 3.31.0: pandemics, real and engineered
         processChemicalThreats() // 3.31.0: chemical terror and state attacks on civilians
         checkWarDoneTests()      // 3.32.0: a war that has met (or failed) its own test goes to settlement
@@ -1196,6 +1198,7 @@ extension GameEngine {
         resetWorldWatch()
         // Continuing a save is a new sitting: a new play session that notes where it picked up.
         beginPlaySession(resumedFromTurn: gs.turn)
+        requestWOPRLink()   // the WOPR link: arcade results since the campaign began
         addLog("📂 Loaded \(slot == 0 ? "autosave" : "slot \(slot)") — \(gs.currentDateLabel).", type: .info)
     }
 }

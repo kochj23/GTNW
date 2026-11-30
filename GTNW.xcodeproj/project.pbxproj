@@ -76,9 +76,12 @@
 		000000000000E337D0020003 /* RegimeCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337D0020001 /* RegimeCapability.swift */; };
 		000000000000E337E0010002 /* HolySee.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337E0010001 /* HolySee.swift */; };
 		000000000000E337E0010003 /* HolySee.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337E0010001 /* HolySee.swift */; };
+		000000000000E338A0010002 /* WOPRLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E338A0010001 /* WOPRLink.swift */; };
+		000000000000E338A0010003 /* WOPRLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E338A0010001 /* WOPRLink.swift */; };
 		000000000000E337E0020002 /* HolySeeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337E0020001 /* HolySeeSheet.swift */; };
 		000000000000E337E0020003 /* HolySeeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337E0020001 /* HolySeeSheet.swift */; };
 		000000000000E337E0030002 /* HolySeeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E337E0030001 /* HolySeeTests.swift */; };
+		000000000000E338A0030002 /* WOPRLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000E338A0030001 /* WOPRLinkTests.swift */; };
 		1A7E5C0029A000000000004F /* OneSitting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7E5C0029A000000000004D /* OneSitting.swift */; };
 		1A7E5C0029A0000000000046 /* Settlements.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7E5C0029A0000000000044 /* Settlements.swift */; };
 		1A7E5C0029A0000000000043 /* Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7E5C0029A0000000000041 /* Intelligence.swift */; };
@@ -502,8 +505,10 @@
 		000000000000E337D0020001 /* RegimeCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RegimeCapability.swift; sourceTree = "<group>"; };
 		000000000000E337D0030001 /* RegimeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RegimeTests.swift; sourceTree = "<group>"; };
 		000000000000E337E0010001 /* HolySee.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HolySee.swift; sourceTree = "<group>"; };
+		000000000000E338A0010001 /* WOPRLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WOPRLink.swift; sourceTree = "<group>"; };
 		000000000000E337E0020001 /* HolySeeSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HolySeeSheet.swift; sourceTree = "<group>"; };
 		000000000000E337E0030001 /* HolySeeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HolySeeTests.swift; sourceTree = "<group>"; };
+		000000000000E338A0030001 /* WOPRLinkTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WOPRLinkTests.swift; sourceTree = "<group>"; };
 		1A7E5C0029A000000000004D /* OneSitting.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OneSitting.swift; sourceTree = "<group>"; };
 		1A7E5C0029A0000000000044 /* Settlements.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Settlements.swift; sourceTree = "<group>"; };
 		1A7E5C0029A0000000000041 /* Intelligence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Intelligence.swift; sourceTree = "<group>"; };
@@ -875,6 +880,7 @@
 				000000000000E3360E030001 /* PresidencyRecordTests.swift */,
 				000000000000E337D0030001 /* RegimeTests.swift */,
 				000000000000E337E0030001 /* HolySeeTests.swift */,
+				000000000000E338A0030001 /* WOPRLinkTests.swift */,
 				336B00000000000000000004 /* ReportBooksTests.swift */,
 				A337A0000000000000000021 /* HeldLandsTests.swift */,
 				1A7E5C003363BA4BC9B2A4C0 /* DeterminismTests.swift */,
@@ -939,6 +945,7 @@
 				000000000000E337D0010001 /* Regime.swift */,
 				000000000000E337D0020001 /* RegimeCapability.swift */,
 				000000000000E337E0010001 /* HolySee.swift */,
+				000000000000E338A0010001 /* WOPRLink.swift */,
 				1A7E5C0029A000000000004D /* OneSitting.swift */,
 				1A7E5C0029A0000000000044 /* Settlements.swift */,
 				1A7E5C0029A0000000000041 /* Intelligence.swift */,
@@ -1509,6 +1516,7 @@
 				000000000000E337D0010002 /* Regime.swift in Sources */,
 				000000000000E337D0020002 /* RegimeCapability.swift in Sources */,
 				000000000000E337E0010002 /* HolySee.swift in Sources */,
+				000000000000E338A0010002 /* WOPRLink.swift in Sources */,
 				000000000000E337E0020002 /* HolySeeSheet.swift in Sources */,
 				1A7E5C0029A000000000004E /* OneSitting.swift in Sources */,
 				1A7E5C0029A0000000000045 /* Settlements.swift in Sources */,
@@ -1630,6 +1638,7 @@
 				000000000000E3360E030002 /* PresidencyRecordTests.swift in Sources */,
 				000000000000E337D0030002 /* RegimeTests.swift in Sources */,
 				000000000000E337E0030002 /* HolySeeTests.swift in Sources */,
+				000000000000E338A0030002 /* WOPRLinkTests.swift in Sources */,
 				336B00000000000000000005 /* ReportBooksTests.swift in Sources */,
 				A337A0000000000000000022 /* HeldLandsTests.swift in Sources */,
 				1A7E5C00337A9EC615920DE6 /* DeterminismTests.swift in Sources */,
@@ -1755,6 +1764,7 @@
 				000000000000E337D0010003 /* Regime.swift in Sources */,
 				000000000000E337D0020003 /* RegimeCapability.swift in Sources */,
 				000000000000E337E0010003 /* HolySee.swift in Sources */,
+				000000000000E338A0010003 /* WOPRLink.swift in Sources */,
 				000000000000E337E0020003 /* HolySeeSheet.swift in Sources */,
 				1A7E5C0029A000000000004F /* OneSitting.swift in Sources */,
 				1A7E5C0029A0000000000046 /* Settlements.swift in Sources */,

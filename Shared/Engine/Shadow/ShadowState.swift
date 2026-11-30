@@ -293,6 +293,8 @@ struct ShadowState: Codable {
     /// 3.37.0: the Holy See's statecraft when the player leads Vatican City (HolySee.swift): its record, cooldowns,
     /// envoys, teaching documents and treaties.
     var holySee = HolySeeState()
+    /// The WOPR link: results from the GTNW Chess arcade applied in this campaign (empty on older saves).
+    var woprLink = WOPRLinkState()
 
     // Scenario
     var scenarioID: String?
@@ -352,6 +354,7 @@ struct ShadowState: Codable {
         case installedGovernments
         case regime
         case holySee
+        case woprLink
     }
 
     init() {}
@@ -472,6 +475,7 @@ struct ShadowState: Codable {
         installedGovernments = (try? c.decodeIfPresent([String: InstalledGovernment].self, forKey: .installedGovernments)) ?? [:]
         regime = try? c.decodeIfPresent(Regime.self, forKey: .regime)
         holySee = (try? c.decodeIfPresent(HolySeeState.self, forKey: .holySee)) ?? HolySeeState()
+        woprLink = (try? c.decodeIfPresent(WOPRLinkState.self, forKey: .woprLink)) ?? WOPRLinkState()
     }
 }
 

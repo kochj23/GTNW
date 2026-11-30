@@ -122,6 +122,7 @@ struct SituationRoomView: View {
                 ActionLadder(gameState: gameState, target: selected, onRung: { ladderRung = $0 }).frame(minWidth: FontScale.w(900))
             }
             worldBriefLine
+            woprLinkLine
             CommandPromptBar()
             NewsTicker(items: gameState.shadow.ticker)
         }
@@ -147,6 +148,7 @@ struct SituationRoomView: View {
             }
             ActionLadder(gameState: gameState, target: selected, onRung: { ladderRung = $0 })
             worldBriefLine
+            woprLinkLine
             CommandPromptBar()
             NewsTicker(items: gameState.shadow.ticker)
         }
@@ -157,6 +159,15 @@ struct SituationRoomView: View {
         if let b = gameState.shadow.worldBrief {
             Text(verbatim: WorldBriefModel.line(b, in: gameState).uppercased())
                 .font(ThemeFont.mono(9, .bold)).foregroundColor(GTNWColors.terminalAmber).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The WOPR link: arcade results that counted in this campaign (only once there is one).
+    @ViewBuilder private var woprLinkLine: some View {
+        if let line = WOPRLinkModel.line(gameState.shadow.woprLink) {
+            Text(verbatim: line.uppercased())
+                .font(ThemeFont.mono(9, .bold)).foregroundColor(GTNWColors.terminalGreen).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

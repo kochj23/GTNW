@@ -528,3 +528,23 @@ extension PostgresGameStore {
         }
     }
 }
+
+// MARK: - WOPR link
+
+extension PostgresGameStore {
+    /// This player's WOPR link (results from the GTNW Chess arcade) that Nova wrote to `play.wopr_link` (read-only;
+    /// bounded to 64 KB). Throws when the table doesn't exist yet or the role can't read it; the caller treats any
+    /// failure as "no link".
+    func woprLink() async throws -> Data? {
+        let player = config.playerID
+        return try await withConnection { conn in
+            let rows = try await conn.query("""
+                SELECT link::text FROM play.wopr_link
+                WHERE player = \(player) AND octet_length(link::text) <= 65536
+                LIMIT 1
+                """, logger: self.logger)
+            for try await text in rows.decode(String.self) { return Data(text.utf8) }
+            return nil
+        }
+    }
+}

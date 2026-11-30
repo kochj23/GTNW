@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **The WOPR link.** Results from GTNW Chess's "Board Games" arcade (the WOPR) now count in a campaign (private
+  edition). The game reads `play.wopr_link` from the Games DB in the background when a campaign starts or loads and at
+  each new turn. It never blocks a turn, times out after 4 seconds, and treats any failure as nothing. Only games that
+  ended after the campaign's wall-clock start count, each once (applied ids are kept with the save; older saves load
+  with none), at most two a turn, oldest first. A win moves DEFCON one step toward 5 (+2 approval if already at 5); a
+  loss costs 1 point of approval; a draw is a ticker item. Each result posts a WOPR LINK ticker line, the Situation
+  Room shows the campaign's tally, and a `wopr_link` play event is logged for Nova's reviews. The link is validated
+  and sanitized as untrusted input (types checked, at most 50 results, text cut to 60 characters).
+
 ## [3.37.0] - 2026-11-25 — Every head of state
 
 ### Added
