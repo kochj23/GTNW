@@ -292,6 +292,29 @@ final class ChatIntegrationTests: XCTestCase {
         XCTAssertNotNil(s.plans[plan.id]?.steps[0].execution)
     }
 
+    /// Regression (3.39.2, found in play): the model answered with propose_orders' arguments as text. The President
+    /// gets the card it meant, and never the JSON.
+    func testArgumentsWrittenAsTheAnswerBecomeTheCard() async throws {
+        for text in [#"{"steps":[{"verb":"sanction","targets":["Iran"]}]}"#,
+                     "```json\n{\"steps\":[{\"verb\":\"sanction\",\"targets\":[\"Iran\"]}]}\n```",
+                     #"{"name":"propose_orders","arguments":{"steps":[{"verb":"sanction","targets":["Iran"]}]}}"#] {
+            let e = CmdFixtures.engine(year: 2025)
+            let s = ChatFixtures.session(e, ScriptedModel([.say(text)]))
+            await s.handle("Sanction Iran.")
+            XCTAssertEqual(s.plans.values.compactMap { $0.steps.first?.plan?.orders.first?.target }, ["IRN"], text)
+            XCTAssertFalse(s.entries.contains { $0.role == .staff && $0.text.contains("{") }, "\(s.entries.map(\.text))")
+        }
+    }
+
+    /// Regression (3.39.2): a JSON object that is not an order is never shown either; the model is asked again.
+    func testABareJSONObjectIsNeverShown() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let s = ChatFixtures.session(e, ScriptedModel([.say(#"{"mood":"cautious","keywords":["trade","peace"]}"#), .say("Relations with France are good.")]))
+        await s.handle("How are things with France?")
+        XCTAssertFalse(s.entries.contains { $0.text.contains("keywords") }, "\(s.entries.map(\.text))")
+        XCTAssertNil(ChatAgent.bareJSON("Relations are good {so far}."))
+    }
+
     func testFollowUpsSeeTheConversation() async throws {
         let e = CmdFixtures.engine(year: 2025)
         let model = ScriptedModel([ScriptedModel.call("propose_orders", ["steps": [ChatFixtures.step("sanction", "Iran")]]), .say("Sanctions on Iran are on the card."),

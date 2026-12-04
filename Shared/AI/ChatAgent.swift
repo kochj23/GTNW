@@ -182,8 +182,23 @@ final class ChatAgent {
                 }
                 continue
             }
+            // 3.39.2: the model wrote propose_orders' arguments as its answer instead of calling the tool (found in play:
+            // the President was shown {"steps":[{"verb":"peace","targets":["the Americas"]}]}). Run the call it meant.
+            let bare = Self.bareJSON(reply.text)
+            if let args = bare.flatMap(Self.proposedOrders) {
+                result.toolCalls.append("propose_orders")
+                let output = ChatTools.run("propose_orders", arguments: args, engine: engine, planID: nextPlanID())
+                if output.isError { result.invalidToolCalls += 1 }
+                if let plan = output.plan {
+                    result.plans.append(plan)
+                    result.text = Self.refusal(result.plans) ?? "Here is the order as I read it. Nothing moves until you press EXECUTE."
+                    result.total = Date().timeIntervalSince(started)
+                    return result
+                }
+            }
             // 3.39.0: thinking out loud, or cut off mid-thought: not an answer. Ask once more, plainly; never show it.
-            if ChatGrounding.looksLikeReasoning(reply.text) || (reply.truncated && result.plans.isEmpty) {
+            // 3.39.2: nor is a bare JSON object; the President never sees one.
+            if bare != nil || ChatGrounding.looksLikeReasoning(reply.text) || (reply.truncated && result.plans.isEmpty) {
                 if !askedForAnswer, round + 1 < Self.maxRounds {
                     askedForAnswer = true
                     result.reasks += 1
@@ -272,6 +287,25 @@ final class ChatAgent {
             if !reasons.contains(why) { reasons.append(why) }
         }
         return "That order can't be given as it stands. " + reasons.joined(separator: " ")
+    }
+
+    /// 3.39.2: a reply that is nothing but one JSON object (code fence or not), as that object; nil for prose.
+    nonisolated static func bareJSON(_ text: String) -> [String: Any]? {
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("```") {
+            t = t.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+            if let end = t.range(of: "```", options: .backwards) { t = String(t[..<end.lowerBound]) }
+            t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard t.hasPrefix("{"), t.hasSuffix("}") else { return nil }
+        return arguments(t)
+    }
+
+    /// 3.39.2: propose_orders' arguments from such an object: the arguments themselves, or wrapped as a call.
+    nonisolated static func proposedOrders(_ o: [String: Any]) -> [String: Any]? {
+        if o["steps"] is [Any] { return o }
+        let inner = (o["arguments"] ?? o["parameters"]) as? [String: Any]
+        return (o["name"] as? String) == "propose_orders" && inner?["steps"] is [Any] ? inner : nil
     }
 
     /// A tool call's arguments as an object (empty text = no arguments); nil when garbled.
