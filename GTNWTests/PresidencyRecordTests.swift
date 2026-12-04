@@ -79,10 +79,10 @@ final class PresidencyRecordUnitTests: XCTestCase {
     /// Unit: the career adds a game and says "N wars, M wins".
     @MainActor
     func testCareerAddsAGame() throws {
-        let (_, gs) = try R336E.game(2025)
+        let (e, gs) = try R336E.game(2025)
         gs.shadow.playerWarsStarted = 3
         gs.warsWon = 1
-        gs.shadow.claimDates[Antarctica.id] = gs.currentDate
+        XCTAssertNotNil(e.annexLand(Antarctica.id, troops: 1, stability: 55, outcry: 0))
         var c = PresidencyCareer()
         c.warsStarted = 69; c.warsWon = 1
         let after = PresidencyAwards.adding(gs, to: c)
@@ -90,6 +90,18 @@ final class PresidencyRecordUnitTests: XCTestCase {
         XCTAssertEqual(after.antarcticaGames, 1)
         XCTAssertEqual(after.line, "72 wars, 2 wins")
         XCTAssertEqual(PresidencyCareer().line, "0 wars, 0 wins")
+    }
+
+    /// Regression: another nation's claim on Antarctica is not the player's (Italy claimed it; the record said
+    /// "It planted a flag on Antarctica." of a President who never went).
+    @MainActor
+    func testAnotherNationsAntarcticClaimIsNotThePlayers() throws {
+        let (_, gs) = try R336E.game(2025)
+        let italy = try XCTUnwrap(gs.getCountry(id: "ITA"))
+        gs.countries.append(CombatModel.claim(try XCTUnwrap(PreStateModel.template(Antarctica.id)), for: italy))
+        gs.shadow.claimDates[Antarctica.id] = gs.currentDate
+        XCTAssertFalse(PresidencyAwards.claimedAntarctica(gs))
+        XCTAssertEqual(PresidencyAwards.adding(gs, to: PresidencyCareer()).antarcticaGames, 0)
     }
 
     /// Unit: "much smaller" is a fifth of the economy or less and a weaker military.

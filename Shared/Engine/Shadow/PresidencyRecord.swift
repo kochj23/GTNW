@@ -391,9 +391,10 @@ enum PresidencyAwards {
         return out + HolySeeModel.earnedAwards(gs, victory: nil)   // 3.37.0
     }
 
-    /// Did this game claim Antarctica?
+    /// Did the player hold Antarctica at the end of this game? `claimDates` is not asked: an AI nation's claim
+    /// writes a date there too (WorldPolitics), which credited the player with Italy's flag (3.39.0, found in play).
     static func claimedAntarctica(_ gs: GameState) -> Bool {
-        gs.shadow.claimDates[Antarctica.id] != nil || gs.getCountry(id: Antarctica.id)?.territoryOf == gs.playerCountryID
+        gs.getCountry(id: Antarctica.id)?.territoryOf == gs.playerCountryID
     }
 
     /// Add this game to the career and return the updated career.
