@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.39.1] - 2026-12-04 — Whose flag
+
+Found in play (USA, 2025–2028): Italy claimed Antarctica in June 2026 and the record of the presidency said
+"It planted a flag on Antarctica." of a President who only signed alliances and trade deals.
+
+### Fixed
+- **Another nation's Antarctic claim was credited to the President.** The record (and the career's count of
+  Antarctica games) asked whether anyone had claimed the continent. It now asks who holds it.
+
 ## [3.39.0] - 2026-12-03 — The chief of staff listens
 
 Found in play (Japan, 1809): "Start an alliance with all of South America" came back as the model's own reasoning,
