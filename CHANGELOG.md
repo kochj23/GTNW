@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.39.0] - 2026-12-03 — The chief of staff listens
+
+Found in play (Japan, 1809): "Start an alliance with all of South America" came back as the model's own reasoning,
+then as "Alliance with South America proposed. Ready for your EXECUTE." with no card, and typing EXECUTE did nothing.
+
+### Fixed
+- **The model's reasoning was shown as the reply.** Ollama was asked with `think: false`; a thinking model (qwen3)
+  reasons anyway and wrote it into the answer, and the 900-token cap often ran out before it ever called
+  `propose_orders`. The request now asks for thinking (the reasoning goes to its own channel, which is never read),
+  the cap is 2,400, a model with no thinking channel is asked without one, inline think tags are stripped, and a reply
+  that is still the model thinking out loud (or cut off mid-thought) is sent back once and never shown. The panel no
+  longer streams the model's unfinished words: it shows what the chief is doing.
+- **A card that wasn't there.** The chief may not report an order as proposed, ready or on a card unless
+  `propose_orders` returned one. A reply that does is sent back once with the order still owed; if the model still
+  has no card, the President is told so plainly. An order the game refuses comes back with the game's own reason.
+- **South America in the 1800s.** A region with no independent nation that year used to return "No nation in South
+  America can take that order", which the model then guessed about. It now says who holds the land and what works
+  instead (deal with the owners, "liberate South America", "claim South America"), from the board, with no model.
+- **Europe gave you Andorra and Austria.** A region's nations were alphabetical, so a turn's two actions went to the
+  first two names. They are now strongest first.
+- **Nations known by another name stopped a whole plan.** In a chat order, "Germany" in 1809 (the German
+  Confederation) asked a question back for each such name; the name now goes on the card with a note.
+- The Settings scene read the Keychain in a view initializer at launch, on the main thread before the first window.
+  It is read when the Games DB tab appears. (Under an ad-hoc build this stopped the launch on a permission dialog.)
+- Test-host detection at launch: XCTest's injection library clears its environment before the first scene is built,
+  so launch code did not know it was under test.
+
+### Added
+- **Regions, parts of regions and groups as targets**, in the command box and the chief of staff: the seven regions
+  in any phrasing ("all of the nations of South America", "every European country"), Scandinavia, the Balkans, the
+  Baltics, Benelux, Iberia, the British Isles, Central America, the Caribbean, Southeast, East, South and Central
+  Asia, North Africa, the Gulf states, Latin America, the Americas, the world ("everyone"), and my allies, my
+  enemies, the nuclear powers, the great powers, the hostile powers, the friendly powers.
+- **Lists of nations**: "sanction Iran and Iraq", "ally with France Spain and Italy" (up to 12 targets, was 4).
+- **Carry-over**: orders a turn's actions did not reach come back on a card when the turn ends, or on "continue".
+- **The go-ahead in words**: EXECUTE, "do it", "yes", "go ahead", "make it so" run the card on the table (a nuclear
+  card arms first, launches on the second); CANCEL, "never mind" drop it; "yes" answers a one-choice question card.
+- **More ways to say it**: "start an alliance with", "become allies with", "propose becoming an ally with", "declare
+  war with", "take over", "conquer", "seize", "annex", and an order inside a sentence.
+- **Three tools** for the model: `region`, `rankings`, `briefing`. "brief me" answers from the board with no model.
+- **Chips** above the input: BRIEF ME, THREATS, ALLIES, WARS, RANKINGS, ADVICE, END TURN. "end turn" ends the turn.
+- The chat benchmark gained the conversations above, and checks every turn for shown reasoning and phantom cards.
+
 ## [3.38.0] - 2026-11-30 — The WOPR link
 
 ### Added
