@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.39.2] - 2026-12-04 — Not in JSON
+
+Found in play (USA, 1935): "Propose Peace Treaties with all countries in the Americas." came back as
+`{"steps":[{"verb":"peace","targets":["the Americas"]}]}`, and so did "execute".
+
+### Fixed
+- **The chief of staff answered in JSON.** The model sometimes writes `propose_orders`' arguments as its reply
+  instead of calling the tool. That reply is now run as the call it meant, so the order arrives on a card. A JSON
+  object that is not an order is never shown; the model is asked again in plain words.
+
 ## [3.39.1] - 2026-12-04 — Whose flag
 
 Found in play (USA, 2025–2028): Italy claimed Antarctica in June 2026 and the record of the presidency said
