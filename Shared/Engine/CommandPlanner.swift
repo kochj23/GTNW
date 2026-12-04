@@ -159,18 +159,148 @@ enum CommandTargets {
 
     /// 3.35.1: a continent or region typed as a target ("South America", "all of Africa", "the Middle East").
     static func region(_ raw: String) -> WorldRegion? {
-        var n = CommandParser.normalize(raw)
-        for p in ["all of ", "every nation in ", "all nations in ", "all the nations of ", "the whole of ", "the "] where n.hasPrefix(p) {
-            n = String(n.dropFirst(p.count))
-        }
-        if n == "mideast" || n == "mid east" { return .middleEast }
+        let n = collective(raw)
+        if let r = regionWords[n] { return r }
         return WorldRegion.allCases.first { CommandParser.normalize($0.rawValue) == n }
     }
 
+    /// 3.39.0: other words for a region ("the South American nations", "Mideast").
+    static let regionWords: [String: WorldRegion] = [
+        "mideast": .middleEast, "mid east": .middleEast, "middle eastern": .middleEast, "south american": .southAmerica,
+        "north american": .northAmerica, "european": .europe, "asian": .asia, "african": .africa, "oceanian": .oceania,
+        "australasia": .oceania, "the pacific": .oceania, "pacific": .oceania,
+    ]
+
+    /// 3.39.0: a collective name without its packing: "all of the nations of South America" → "south america",
+    /// "every European country" → "european". Only the words around the name go; a nation's own name is never touched
+    /// (none starts with "all" or ends with "nations").
+    static func collective(_ raw: String) -> String {
+        var w = CommandParser.normalize(raw).split(separator: " ").map(String.init)
+        let lead: Set<String> = ["all", "of", "the", "every", "each", "whole", "entire", "nation", "nations", "country", "countries",
+                                 "in", "continent", "independent", "sovereign", "single", "one", "rest"]
+        let tail: Set<String> = ["nations", "nation", "countries", "country", "powers", "continent", "region", "governments", "s"]
+        while w.count > 1, let f = w.first, lead.contains(f) { w.removeFirst() }
+        while w.count > 1, let l = w.last, tail.contains(l) { w.removeLast() }
+        return w.joined(separator: " ")
+    }
+
     /// The independent nations in a region the President could act against: alive, not a territory, not their own.
+    /// 3.39.0: the strongest first, so a turn's few actions go to the powers that matter (not to Andorra).
     static func regionMembers(_ r: WorldRegion, in gs: GameState) -> [ResolvedTarget] {
-        gs.countries.filter { $0.region == r && !$0.isDestroyed && $0.territoryOf == nil && $0.id != gs.playerCountryID }
-            .sorted { $0.name < $1.name }.map { .nation($0.id) }
+        byWeight(gs.countries.filter { $0.region == r && !$0.isDestroyed && $0.territoryOf == nil && $0.id != gs.playerCountryID })
+    }
+
+    static func byWeight(_ list: [Country]) -> [ResolvedTarget] {
+        list.sorted { a, b in
+            let wa = a.militaryStrength + a.economicStrength, wb = b.militaryStrength + b.economicStrength
+            return wa != wb ? wa > wb : a.name < b.name
+        }.map { .nation($0.id) }
+    }
+
+    /// 3.39.0: parts of the map that are not one of the seven regions, by nation id (those not on the board in a
+    /// given year simply are not there).
+    static let subregions: [String: (label: String, ids: [String])] = [
+        "scandinavia": ("Scandinavia", ["NOR", "SWE", "DNK", "FIN", "ISL"]), "nordic": ("the Nordic countries", ["NOR", "SWE", "DNK", "FIN", "ISL"]),
+        "central america": ("Central America", ["GTM", "BLZ", "HND", "SLV", "NIC", "CRI", "PAN"]),
+        "caribbean": ("the Caribbean", ["CUB", "HTI", "DOM", "JAM", "BHS", "TTO", "BRB", "GRD", "LCA", "VCT", "ATG", "DMA", "KNA"]),
+        "southeast asia": ("Southeast Asia", ["THA", "VNM", "LAO", "KHM", "MMR", "MYS", "SGP", "IDN", "PHL", "BRN", "TLS"]),
+        "east asia": ("East Asia", ["CHN", "JPN", "KOR", "PRK", "MNG", "TWN"]),
+        "south asia": ("South Asia", ["IND", "PAK", "BGD", "LKA", "NPL", "BTN", "MDV", "AFG"]),
+        "central asia": ("Central Asia", ["KAZ", "UZB", "TKM", "KGZ", "TJK"]),
+        "balkans": ("the Balkans", ["ALB", "BIH", "BGR", "HRV", "GRC", "XKX", "MNE", "MKD", "ROU", "SRB", "SVN"]),
+        "baltics": ("the Baltic states", ["EST", "LVA", "LTU"]), "baltic states": ("the Baltic states", ["EST", "LVA", "LTU"]),
+        "benelux": ("Benelux", ["BEL", "NLD", "LUX"]), "low countries": ("the Low Countries", ["BEL", "NLD", "LUX"]),
+        "iberia": ("Iberia", ["ESP", "PRT"]), "british isles": ("the British Isles", ["GBR", "IRL"]),
+        "north africa": ("North Africa", ["MAR", "DZA", "TUN", "LBY", "EGY"]),
+        "gulf states": ("the Gulf states", ["SAU", "ARE", "QAT", "KWT", "BHR", "OMN"]), "gulf": ("the Gulf states", ["SAU", "ARE", "QAT", "KWT", "BHR", "OMN"]),
+    ]
+
+    static let worldWords: Set<String> = ["world", "everyone", "everybody", "globe", "planet", "earth", "everyone else", "every other", "all others"]
+
+    /// 3.39.0: a group of nations named by what they are to the President or where they sit: "my allies", "our enemies",
+    /// "the nuclear powers", "the great powers", "Latin America", "Scandinavia", "the world". The strongest first.
+    static func group(_ raw: String, in gs: GameState) -> (label: String, members: [ResolvedTarget])? {
+        guard let me = gs.getPlayerCountry() else { return nil }
+        let plain = CommandParser.normalize(raw)
+        var n = collective(raw)
+        for p in ["my ", "our "] where n.hasPrefix(p) { n = String(n.dropFirst(p.count)) }
+        let live = gs.countries.filter { !$0.isDestroyed && $0.territoryOf == nil && $0.id != me.id }
+        func pick(_ label: String, _ keep: (Country) -> Bool) -> (label: String, members: [ResolvedTarget]) { (label, byWeight(live.filter(keep))) }
+        let everyone: Set<String> = ["all nations", "every nation", "all countries", "every country", "all of them", "all the nations", "all the countries"]
+        if worldWords.contains(n) || everyone.contains(plain) { return pick("the world") { _ in true } }
+        switch n {
+        case "allies", "ally", "friends and allies": return pick("your allies") { me.alliances.contains($0.id) }
+        case "enemies", "enemy", "foes", "everyone we are at war with", "everyone i am at war with", "everyone we re fighting":
+            return pick("the nations you are at war with") { me.atWarWith.contains($0.id) }
+        case "rivals", "hostile", "hostile powers", "adversaries": return pick("the hostile powers") { (me.diplomaticRelations[$0.id] ?? 0) <= -40 }
+        case "friends", "friendly", "friendly powers": return pick("the friendly powers") { (me.diplomaticRelations[$0.id] ?? 0) >= 40 }
+        case "nuclear", "nuclear armed", "nuclear club", "nuclear states", "nuclear power", "atomic": return pick("the nuclear powers") { $0.nuclearWarheads > 0 }
+        case "great", "major", "great power", "major power", "big":
+            return ("the great powers", Array(byWeight(live).prefix(8)))
+        case "latin america", "latin american", "latin":
+            return pick("Latin America") { $0.region == .southAmerica || ($0.region == .northAmerica && !["USA", "CAN", "CSA"].contains($0.id)) }
+        case "americas", "western hemisphere", "new world": return pick("the Americas") { $0.region == .southAmerica || $0.region == .northAmerica }
+        default: break
+        }
+        if let sub = subregions[n] ?? subregions[n.hasSuffix("n") ? String(n.dropLast()) : n] {
+            let ids = Set(sub.ids)
+            return pick(sub.label) { ids.contains($0.id) }
+        }
+        return nil
+    }
+
+    /// 3.39.0: a region or group by name: its label and its nations (possibly none this year).
+    static func collectiveMembers(_ raw: String, in gs: GameState) -> (label: String, region: WorldRegion?, members: [ResolvedTarget])? {
+        if let r = region(raw) { return (r.rawValue, r, regionMembers(r, in: gs)) }
+        return group(raw, in: gs).map { ($0.label, nil, $0.members) }
+    }
+
+    /// 3.39.0: "Iran and Iraq", "France Spain and Italy": the names in a list the planner can place one by one. Nil when
+    /// the text is one name (Trinidad and Tobago), or a piece of it is no name at all.
+    static func splitNames(_ raw: String, in gs: GameState) -> [String]? {
+        func known(_ s: String) -> Bool { collectiveMembers(s, in: gs) != nil || resolve(s, in: gs) != .none }
+        guard !known(raw) else { return nil }
+        let words = CommandParser.normalize(raw).split(separator: " ").map(String.init).filter { $0 != "and" && $0 != "also" && $0 != "plus" }
+        guard words.count >= 2, words.count <= 24 else { return nil }
+        var out: [String] = []
+        var i = 0
+        while i < words.count {
+            var j = min(words.count, i + 4)
+            var hit: String?
+            while j > i {
+                let piece = words[i..<j].joined(separator: " ")
+                // A single word must be a whole name, not a prefix guess ("ir" is not Iran here).
+                if j - i > 1 || piece.count >= 3, known(piece) { hit = piece; break }
+                j -= 1
+            }
+            guard let h = hit else { return nil }
+            out.append(h)
+            i = j
+        }
+        return out.count > 1 ? out : nil
+    }
+
+    /// 3.39.0: why a region has no nation to take an order this year, and what the President can do instead: who holds
+    /// its lands, and the orders that do work there.
+    static func emptyRegionReason(_ r: WorldRegion, in gs: GameState, engine: GameEngine) -> String {
+        var byOwner: [String: [String]] = [:]
+        for case .colony(let id) in regionLands(r, verb: .liberate, in: gs, engine: engine) {
+            if let c = engine.colonyTarget(id) { byOwner[c.owner.name, default: []].append(c.label) }
+        }
+        let free = regionLands(r, verb: .claim, in: gs, engine: engine).count
+        let mine = gs.countries.filter { $0.territoryOf == gs.playerCountryID && !$0.isDestroyed && $0.region == r }.count
+        var s = "\(r.rawValue) has no independent nation in \(gs.currentYear)."
+        let owners = byOwner.keys.sorted { (byOwner[$0]?.count ?? 0, $1) > (byOwner[$1]?.count ?? 0, $0) }
+        if !owners.isEmpty {
+            s += " Its lands are colonies: " + owners.prefix(4).map { o in
+                let lands = byOwner[o] ?? []
+                return "\(o) holds \(lands.prefix(3).joined(separator: ", "))\(lands.count > 3 ? " and \(lands.count - 3) more" : "")"
+            }.joined(separator: "; ") + "."
+            s += " Deal with \(owners.prefix(3).joined(separator: " or ")) instead, or say \"liberate \(r.rawValue)\" to back their independence."
+        }
+        if free > 0 { s += " \(free) land\(free == 1 ? "" : "s") there \(free == 1 ? "is" : "are") free: \"claim \(r.rawValue)\"." }
+        if mine > 0 { s += " You hold \(mine) territor\(mine == 1 ? "y" : "ies") there yourself." }
+        return s
     }
 
     /// Resolve one typed name. Exact id or code, the era name, an alias, the modern map name (with a note when the
@@ -307,6 +437,7 @@ extension GameEngine {
         var targets: [ResolvedTarget] = []
         /// Nations added by a region name: one that can't take the order is skipped, not a refusal of the whole plan.
         var regionIDs = Set<String>()
+        var eraNotes: [String] = []
         if let picked = intent.confirmedTargets {
             for id in picked.prefix(CommandParser.maxRegionTargets) {
                 switch CommandTargets.resolve(id, in: gs) {
@@ -314,8 +445,13 @@ extension GameEngine {
                 default: return .rejected("That choice is no longer on the board.")
                 }
             }
+            // 3.39.0: several picked targets (orders carried over from last turn) are taken one by one, like a region's:
+            // one that can no longer take the order is left out, not the end of the plan.
+            if picked.count > 1 { regionIDs.formUnion(targets.map(\.id)) }
         } else {
-            let names = intent.targets.prefix(CommandParser.maxTargets).map { CommandParser.sanitize($0) }.filter { !$0.isEmpty }
+            let typed = intent.targets.prefix(CommandParser.maxTargets).map { CommandParser.sanitize($0) }.filter { !$0.isEmpty }
+            // 3.39.0: "Iran and Iraq" in one name is two targets.
+            let names = Array(typed.flatMap { CommandTargets.splitNames($0, in: gs) ?? [$0] }.prefix(CommandParser.maxTargets))
             guard !names.isEmpty else {
                 return .rejected("Name a nation or a land, for example \"\(verb == .attack ? "attack" : verb.title.lowercased()) France\".")
             }
@@ -327,8 +463,17 @@ extension GameEngine {
                     let pool = lands ? CommandTargets.regionLands(r, verb: verb, in: gs, engine: self) : CommandTargets.regionMembers(r, in: gs)
                     let members = Array(pool.filter { m in !targets.contains(m) }.prefix(CommandParser.maxRegionTargets))
                     guard !members.isEmpty else {
+                        if !lands, pool.isEmpty { return .rejected(CommandTargets.emptyRegionReason(r, in: gs, engine: self)) }
                         return .rejected("No \(lands ? "land" : "nation") in \(r.rawValue) can take that order in \(gs.currentYear).")
                     }
+                    targets += members
+                    regionIDs.formUnion(members.map(\.id))
+                    continue
+                }
+                // 3.39.0: a group ("my allies", "the nuclear powers", "Latin America", "the world").
+                if let g = CommandTargets.group(name, in: gs) {
+                    let members = Array(g.members.filter { m in !targets.contains(m) }.prefix(CommandParser.maxRegionTargets))
+                    guard !members.isEmpty else { return .rejected("No nation counts as \(g.label) in \(gs.currentYear).") }
                     targets += members
                     regionIDs.formUnion(members.map(\.id))
                     continue
@@ -349,6 +494,13 @@ extension GameEngine {
                             return ClarifyOption(label: CommandTargets.label(t, in: gs), intent: i)
                         }, source: source))
                 case .one(let t, let note):
+                    // 3.39.0: the chief of staff's card already waits for EXECUTE; a nation known by another name this
+                    // year goes on it with the note, not back as a question (each one used to stop the whole plan).
+                    if let note, source == .chat, case .nation = t {
+                        eraNotes.append(note)
+                        targets.append(t)
+                        continue
+                    }
                     if let note {
                         var i = intent
                         i.confirmedTargets = targets.map(\.id) + [t.id]
@@ -385,6 +537,7 @@ extension GameEngine {
         }
         let planned = targets.filter { t in !skipped.contains(CommandTargets.label(t, in: gs)) }
         plan.target = planned.map { CommandTargets.label($0, in: gs) }.joined(separator: ", ") + ", \(gs.currentYear)"
+        for n in eraNotes { plan.warnings.append(CommandWarning(text: n, level: 0)) }
         if !skipped.isEmpty {
             plan.warnings.append(CommandWarning(text: "Left out (that order can't be carried out against them): \(skipped.joined(separator: ", ")).", level: 1))
         }

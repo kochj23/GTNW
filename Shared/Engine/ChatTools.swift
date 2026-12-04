@@ -85,13 +85,19 @@ enum ChatTools {
         spec("actions", "Orders available this year with their verb, cost and risk (and a description, by category); with a target, also the odds shown for each against it. 'at_home' lists the power plays at home (troops in your states, the statistics office, the central bank, equity stakes, term limits, the missile shield, nuclear tests).",
              ["target": str("Nation name (optional)"), "category": ["type": "string", "enum": ["military", "diplomatic", "economic", "covert", "treaty", "domestic", "all"]]]),
         spec("power_plays", "The President's power plays under way: the national emergency, emergency orders with their legal authority and court status, acquisition campaigns with leverage and resistance, limited strikes, capture raids and Congress's votes on them.", [:]),
+        // 3.39.0
+        spec("region", "Who is in a region or group this year, strongest first: each nation with its relations to you, ally or at war; for a region also its colonies by owner and the free land. Use it before an order aimed at a region. Names: a region (South America, Europe, …), Scandinavia, the Balkans, Latin America, my allies, my enemies, the nuclear powers, the great powers, the world.",
+             ["name": str("Region or group name")], required: ["name"]),
+        spec("rankings", "The nations in order, strongest first, with where you stand: by power (default), military, economy, warheads, stability, or relations with you.",
+             ["by": ["type": "string", "enum": rankingFields], "count": ["type": "integer", "minimum": 3, "maximum": 20]]),
+        spec("briefing", "The morning brief in one call: date, actions left, alert level, popularity, wars, allies, coldest and warmest relations, the next election, and the latest news.", [:]),
         spec("propose_orders", "Put orders in front of the President for confirmation. Nothing runs until the President presses EXECUTE. One step per order, in order, at most 5 steps. Use the verbs from the actions tool. Verb rename (no action spent) renames the President's own country, lands he holds, seas, straits, mountains or departments; several renames go in one step's renames list.",
              ["steps": ["type": "array", "maxItems": maxSteps, "items": [
                 "type": "object",
                 "properties": [
                     "verb": ["type": "string", "enum": CommandVerb.allCases.map(\.rawValue)],
                     "targets": ["type": "array", "items": ["type": "string", "maxLength": maxArgString], "maxItems": CommandParser.maxTargets,
-                                "description": "Nation or land names. A region name (\(WorldRegion.allCases.map(\.rawValue).joined(separator: ", "))) means every independent nation in it; with claim, buy, liberate or develop, every land in it that can take the order."] as [String: Any],
+                                "description": "Nation or land names, up to \(CommandParser.maxTargets). A region name (\(WorldRegion.allCases.map(\.rawValue).joined(separator: ", "))) means every independent nation in it, strongest first; with claim, buy, liberate or develop, every land in it that can take the order. A group name works the same way: my allies, my enemies, the nuclear powers, the great powers, the hostile powers, Latin America, the Americas, Scandinavia, the Balkans, the world. Pass the region or group name itself; never list its nations yourself."] as [String: Any],
                     "ground": ["type": "boolean"], "air": ["type": "boolean"], "naval": ["type": "boolean"],
                     "nuclear": ["type": "string", "enum": ["yes", "no", "unspecified"]],
                     "all": ["type": "boolean"], "light": ["type": "boolean"],
@@ -150,9 +156,129 @@ enum ChatTools {
         case "news": return ok(news(min(20, max(1, args.int("count") ?? 10)), engine, gs))
         case "actions": return actions(args.string("target"), args.string("category"), gs, me)
         case "power_plays": return ok(powerPlays(engine, gs))   // 3.36.0
+        case "region":
+            guard let n = args.string("name") else { return error("region needs a name, for example \"South America\" or \"my allies\".") }
+            return regionReport(n, engine, gs, me)
+        case "rankings": return rankings(args.string("by"), min(20, max(3, args.int("count") ?? 10)), gs, me)
+        case "briefing": return ok(["briefing": briefing(engine, gs, me)])
         case "propose_orders": return propose(arguments, engine: engine, planID: planID)
         default: return error("No tool named \(name).")
         }
+    }
+
+    // MARK: 3.39.0: regions, rankings, the brief
+
+    /// What the chief of staff is doing while a tool runs, for the panel.
+    static func activity(_ tool: String) -> String {
+        switch tool {
+        case "game_status", "briefing": return "Reading the situation board…"
+        case "country": return "Pulling the dossier…"
+        case "forces": return "Counting the forces…"
+        case "reach": return "Checking who can reach whom…"
+        case "diplomacy": return "Checking relations and treaties…"
+        case "wars": return "Reading the war reports…"
+        case "economy": return "Going over the budget…"
+        case "politics": return "Reading the polls…"
+        case "advisors": return "Asking the cabinet…"
+        case "news": return "Reading the wire…"
+        case "actions": return "Checking what can be ordered…"
+        case "power_plays": return "Checking the power plays under way…"
+        case "region": return "Looking over the map…"
+        case "rankings": return "Ranking the powers…"
+        case "propose_orders": return "Drawing up the order…"
+        default: return "Checking the reports…"
+        }
+    }
+
+    static func relationLine(_ c: Country, _ me: Country, _ gs: GameState) -> String {
+        let rel = me.diplomaticRelations[c.id] ?? 0
+        var s = "\(c.name): relations \(rel) (\(A11y.relationWord(rel)))"
+        if me.atWarWith.contains(c.id) { s += ", AT WAR with you" }
+        else if me.alliances.contains(c.id) || MilitaryAllianceSystem.areAllied(country1: me.id, country2: c.id, year: gs.currentYear) { s += ", your ally" }
+        if c.nuclearWarheads > 0 { s += ", nuclear power" }
+        return s
+    }
+
+    static func regionReport(_ raw: String, _ e: GameEngine, _ gs: GameState, _ me: Country) -> ChatToolOutput {
+        guard let g = CommandTargets.collectiveMembers(raw, in: gs) else {
+            return error("\"\(String(raw.prefix(40)))\" is not a region or group. Regions: \(WorldRegion.allCases.map(\.rawValue).joined(separator: ", ")). "
+                         + "Groups: my allies, my enemies, the nuclear powers, the great powers, Latin America, Scandinavia, the Balkans, the world.")
+        }
+        let nations = g.members.compactMap { gs.getCountry(id: $0.id) }
+        var d: [String: Any] = ["name": g.label, "year": gs.currentYear, "independent_nations_count": nations.count,
+                                "independent_nations_strongest_first": nations.prefix(30).map { relationLine($0, me, gs) }]
+        if nations.count > 30 { d["and_more"] = nations.count - 30 }
+        if let r = g.region {
+            var byOwner: [String: [String]] = [:]
+            for case .colony(let id) in CommandTargets.regionLands(r, verb: .liberate, in: gs, engine: e) {
+                if let c = e.colonyTarget(id) { byOwner[c.owner.name, default: []].append(c.label) }
+            }
+            if !byOwner.isEmpty { d["colonies_by_owner"] = byOwner.mapValues { Array($0.prefix(8)) } }
+            let free = CommandTargets.regionLands(r, verb: .claim, in: gs, engine: e).count
+            if free > 0 { d["free_lands_to_claim"] = free }
+            let mine = gs.countries.filter { $0.territoryOf == me.id && !$0.isDestroyed && $0.region == r }.map(\.name).sorted()
+            if !mine.isEmpty { d["your_territories"] = Array(mine.prefix(12)) }
+            if me.region == r { d["note"] = "This is your own region." }
+            if nations.isEmpty { d["no_nations"] = CommandTargets.emptyRegionReason(r, in: gs, engine: e) }
+        }
+        d["how_to_order"] = "Pass \"\(g.label)\" as the target in propose_orders; each nation costs one action, strongest first."
+        return ok(d)
+    }
+
+    static let rankingFields = ["power", "military", "economy", "warheads", "stability", "relations"]
+
+    /// The order only (no foreign figures: those stay intelligence estimates in the dossiers), and the President's place.
+    static func rankings(_ by: String?, _ count: Int, _ gs: GameState, _ me: Country) -> ChatToolOutput {
+        let field = by.map { $0.lowercased() }.flatMap { rankingFields.contains($0) ? $0 : nil } ?? "power"
+        let all = gs.countries.filter { !$0.isDestroyed && $0.territoryOf == nil }
+        func key(_ c: Country) -> Double {
+            switch field {
+            case "military": return Double(c.militaryStrength)
+            case "economy": return c.gdp
+            case "warheads": return Double(c.nuclearWarheads)
+            case "stability": return Double(c.stability)
+            case "relations": return Double(me.diplomaticRelations[c.id] ?? 0)
+            default: return Double(c.militaryStrength + c.economicStrength)
+            }
+        }
+        let pool = field == "relations" ? all.filter { $0.id != me.id } : (field == "warheads" ? all.filter { $0.nuclearWarheads > 0 } : all)
+        let ranked = pool.sorted { (key($0), $1.name) > (key($1), $0.name) }
+        var d: [String: Any] = ["by": field, "year": gs.currentYear, "of": ranked.count,
+                                "top": ranked.prefix(count).enumerated().map { i, c in
+                                    "\(i + 1). \(c.id == me.id ? "\(c.name) (you)" : c.name)" + (field == "relations" ? " \(Int(key(c)))" : "")
+                                }]
+        if field == "relations" {
+            d["bottom"] = ranked.suffix(min(count, 6)).reversed().map { "\($0.name) \(Int(key($0)))" }
+        } else if let i = ranked.firstIndex(where: { $0.id == me.id }) {
+            d["your_rank"] = i + 1
+        } else if field == "warheads" {
+            d["your_rank"] = "none: you hold no warheads"
+        }
+        return ok(d)
+    }
+
+    /// The morning brief: plain lines from the board, no model.
+    static func briefing(_ e: GameEngine, _ gs: GameState, _ me: Country) -> [String] {
+        var out = ["\(gs.currentDateLabel). \(gs.actionsRemaining) of \(gs.actionsPerTurn) actions left this \(gs.turnLength.displayName.lowercased()). "
+                   + "\(gs.defconName): \(gs.defconLabel). Popularity \(Int(gs.shadow.popularity.rounded()))%."]
+        let wars = names(me.atWarWith, gs)
+        out.append(wars.isEmpty ? "You are at war with no one." : "At war with: \(wars.joined(separator: ", ")).")
+        let allies = names(me.alliances, gs)
+        out.append(allies.isEmpty ? "You have no allies." : "Allies (\(allies.count)): \(allies.prefix(12).joined(separator: ", "))\(allies.count > 12 ? " and \(allies.count - 12) more" : "").")
+        let rels = gs.countries.filter { !$0.isDestroyed && $0.id != me.id && $0.territoryOf == nil }.map { ($0.name, me.diplomaticRelations[$0.id] ?? 0) }
+        let cold = rels.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.prefix(4).filter { $0.1 < 0 }.map { "\($0.0) \($0.1)" }
+        let warm = rels.sorted { ($0.1, $1.0) > ($1.1, $0.0) }.prefix(4).filter { $0.1 > 0 }.map { "\($0.0) +\($0.1)" }
+        if !cold.isEmpty { out.append("Coldest relations: \(cold.joined(separator: ", ")).") }
+        if !warm.isEmpty { out.append("Warmest relations: \(warm.joined(separator: ", ")).") }
+        out.append("Free troops: \(Int(AttackSizing.freeTroops(gs)))K." + (me.nuclearWarheads > 0 ? " Warheads: \(me.nuclearWarheads)." : ""))
+        if gs.shadow.electionsEnabled, let next = ElectionCycle.next(after: gs.currentDate) {
+            out.append("Next: \(next.stage.label(year: next.year)) in \(GameCalendar.days(from: gs.currentDate, to: next.date)) days.")
+        }
+        let offers = gs.shadow.treatyOffers.map { "\($0.type.rawValue) from \(gs.getCountry(id: $0.from)?.name ?? $0.from)" }
+        if !offers.isEmpty { out.append("On your desk: \(offers.prefix(4).joined(separator: "; ")).") }
+        let wire = gs.shadow.ticker.suffix(3).map(\.text)
+        if !wire.isEmpty { out.append("Latest: " + wire.joined(separator: " · ")) }
+        return out
     }
 
     // MARK: Tools

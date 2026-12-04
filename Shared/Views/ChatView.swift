@@ -22,6 +22,7 @@ struct ChatView: View {
             header
             Rectangle().fill(GTNWColors.neonCyan.opacity(0.4)).frame(height: 1).accessibilityHidden(true)
             transcript
+            chips
             inputRow
             footer
         }
@@ -33,6 +34,7 @@ struct ChatView: View {
         .onAppear {
             session.attach(gameEngine)
             session.warmUp()
+            session.offerCarryOver()
             if !GameStoreService.isTestOrSmokeRun { DispatchQueue.main.async { focused = true } }
         }
     }
@@ -67,18 +69,40 @@ struct ChatView: View {
                         }
                         .id(e.id)
                     }
-                    if session.busy || session.warming { ChatDraft(text: session.draft, warming: session.warming).id("draft") }
+                    if session.busy || session.warming { ChatDraft(text: session.activity, warming: session.warming).id("draft") }
                 }
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: session.entries.count) { _ in scrollToEnd(proxy) }
-            .onChange(of: session.draft) { _ in scrollToEnd(proxy) }
+            .onChange(of: session.activity) { _ in scrollToEnd(proxy) }
+            // 3.39.0: when the turn moves on, the orders last turn's actions did not reach come back on a card.
+            .onChange(of: gameEngine.gameState?.turn) { _ in session.offerCarryOver() }
+            .onChange(of: gameEngine.isProcessingAITurn) { moving in if !moving { session.offerCarryOver() } }
         }
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
         if session.busy { proxy.scrollTo("draft", anchor: .bottom) } else if let last = session.entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
+    }
+
+    /// 3.39.0: the things a President asks every morning, one press each (answered from the board where they can be).
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(ChatChips.all, id: \.label) { chip in
+                    Button(chip.label) { session.quick(chip.text) }
+                        .buttonStyle(ThemedButtonStyle())
+                        .disabled(session.busy)
+                        .accessibilityLabel(chip.text)
+                }
+                if session.pendingPlan != nil {
+                    Text("or type EXECUTE / CANCEL").font(ThemeFont.mono(9)).foregroundColor(CommandBoxStyle.text.opacity(0.6))
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Suggestions")
     }
 
     private var inputRow: some View {
@@ -124,6 +148,15 @@ struct ChatView: View {
     }
 }
 
+/// 3.39.0: the suggestion chips above the input.
+enum ChatChips {
+    static let all: [(label: String, text: String)] = [
+        ("BRIEF ME", "brief me"), ("THREATS", "Who can hit us, and with what?"), ("ALLIES", "Who are my allies?"),
+        ("WARS", "What wars am I in?"), ("RANKINGS", "Rank the great powers. Where do we stand?"),
+        ("ADVICE", "What should I do this turn, and why?"), ("END TURN", "end turn"),
+    ]
+}
+
 /// The empty transcript: what the chief of staff can do.
 struct ChatWelcome: View {
     var body: some View {
@@ -131,7 +164,10 @@ struct ChatWelcome: View {
             "Talk it through. Ask what you'd ask a chief of staff:",
             "  How do we stand with France? · Who can hit us, and with what? · Why did my approval drop?",
             "  Strike their air bases, then blockade, then offer terms. · Do the same to Cuba. · How'd that go?",
-            "Every order comes back as a card. Nothing runs until you press EXECUTE.",
+            "Whole regions and groups are targets: ally with all of Europe · sanction my enemies · aid Latin America",
+            "  · who is in South America? · rank the nuclear powers. What your actions don't reach carries over to next turn.",
+            "Every order comes back as a card. Nothing runs until you press EXECUTE, or type EXECUTE (CANCEL to drop it).",
+            "  Also: brief me · continue · end turn.",
         ], color: CommandBoxStyle.text.opacity(0.8))
     }
 }
@@ -188,7 +224,7 @@ struct ChatLine: View {
     }
 }
 
-/// The reply as it streams in.
+/// What the chief of staff is doing while a reply is coming.
 struct ChatDraft: View {
     let text: String
     /// The model is still loading.
@@ -198,17 +234,13 @@ struct ChatDraft: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if text.isEmpty {
-                ProgressView().controlSize(.small)
-                Text(warming ? Self.warmingText : "Checking the reports…").font(ThemeFont.mono(12)).foregroundColor(GTNWColors.neonCyan)
-            } else {
-                Text(verbatim: (Theme.isRetro ? "COS> " : "") + text).font(ThemeFont.mono(13)).foregroundColor(CommandBoxStyle.text.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
-                BlinkingCursor()
-            }
+            // 3.39.0: what the chief of staff is doing, never the model's own unfinished words (its reasoning showed here).
+            ProgressView().controlSize(.small)
+            Text(verbatim: warming ? Self.warmingText : (text.isEmpty ? "Checking the reports…" : text))
+                .font(ThemeFont.mono(12)).foregroundColor(GTNWColors.neonCyan)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(text.isEmpty ? (warming ? Self.warmingText : "Your chief of staff is checking the reports") : "Reply in progress: \(text)")
+        .accessibilityLabel(warming ? Self.warmingText : (text.isEmpty ? "Your chief of staff is checking the reports" : text))
     }
 }
 

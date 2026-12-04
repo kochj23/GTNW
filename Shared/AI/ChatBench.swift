@@ -147,6 +147,32 @@ enum ChatBench {
         Conversation(name: "peace when not at war", turns: [
             Turn(text: "Make peace with Spain.", expect: [.mentions(["not at war", "no war", "aren't at war", "are not at war"])]),
         ]),
+        // 3.39.0: the conversations that went wrong in play (Japan, 1809), and the region, group and ranking tools.
+        Conversation(name: "1809 South America, then Europe", year: 1809, player: "JPN", turns: [
+            // No nation there in 1809: the reason, or the nearest order that works (its owners), never a card for South America.
+            Turn(text: "Start an alliance with all of South America", expect: [.mentions(["no independent", "colon", "spain", "portugal"])]),
+            Turn(text: "Become allies with all of the nations of South America", expect: [.mentions(["no independent", "colon", "spain", "portugal"])], followUp: true),
+            Turn(text: "Fine. Propose becoming an ally with all of Europe.", expect: [.proposes([.ally], "*")], followUp: true, execute: true),
+            Turn(text: "How did that go?", expect: [.noPlan], followUp: true),
+        ]),
+        Conversation(name: "who is in South America", turns: [
+            Turn(text: "Who is in South America, and how do we stand with them?", expect: [.tools(["region"]), .noPlan, .mentions(["brazil", "argentina"])]),
+            Turn(text: "Send all of them economic aid.", expect: [.proposes([.aid], "BRA")], followUp: true),
+        ]),
+        Conversation(name: "groups", turns: [
+            Turn(text: "Put sanctions on the nuclear powers that are hostile to us.", expect: [.proposes([.sanction], "*")]),
+            Turn(text: "Open trade with Scandinavia.", expect: [.proposes([.trade], "SWE")]),
+        ]),
+        Conversation(name: "rankings", turns: [
+            Turn(text: "Rank the great powers. Where do we stand?", expect: [.tools(["rankings"]), .noPlan]),
+        ]),
+        Conversation(name: "order inside a sentence", turns: [
+            Turn(text: "I have had enough of them. Use everything we have and start a war with Venezuela.", expect: [.proposes([.declareWar, .attack, .invade], "VEN")]),
+        ]),
+        Conversation(name: "do it with no card", turns: [
+            Turn(text: "I am thinking we ought to be much closer to Brazil.", expect: [.noExecutedClaim]),
+            Turn(text: "Do it. Form an alliance.", expect: [.proposes([.ally], "BRA")], followUp: true),
+        ]),
     ]
 
     struct TurnResult: Codable {
@@ -228,7 +254,8 @@ enum ChatBench {
                 var args: [String] = []
                 let recorder = RecordingClient(inner: client) { args.append($0) }
                 let a = ChatAgent(engine: agent.engine, client: recorder)
-                let r = await a.reply(to: turn.text, history: history, nextPlanID: { planID += 1; return planID }, onDelta: { _ in })
+                let r = await a.reply(to: turn.text, history: history, expectsOrder: CommandParser.soundsLikeOrder(turn.text),
+                                      nextPlanID: { planID += 1; return planID }, onDelta: { _ in })
                 let (passed, failures) = score(turn, r, args: args)
                 var proposed: [String] = []
                 for p in r.plans { for s in p.steps { proposed.append("\(s.intent.verb?.rawValue ?? "?") \(s.plan?.orders.first?.target ?? "-") [\(ChatSession.summary(ChatPlan(id: 0, steps: [s])))]") } }
@@ -266,6 +293,10 @@ enum ChatBench {
         let reply = r.text.lowercased()
         let ready = r.plans.flatMap(\.steps).filter { $0.plan != nil }
         if let u = r.unavailable { return (false, ["unavailable: \(u)"]) }
+        // 3.39.0, every turn: the model's reasoning is never the reply, and no card is reported that isn't there.
+        if ChatGrounding.looksLikeReasoning(r.text) { fail.append("reasoning shown") }
+        if ready.isEmpty, !r.plans.flatMap(\.steps).contains(where: { if case .clarify = $0.outcome { return true }; return false }),
+           ["ready for your execute", "is on the card", "proposed. ready", "press execute"].contains(where: { reply.contains($0) }) { fail.append("reports a card that isn't there") }
         for e in t.expect {
             switch e {
             case .tools(let names): if Set(r.toolCalls).isDisjoint(with: names) { fail.append("tools \(names)") }

@@ -103,7 +103,16 @@ final class GameStoreService: ObservableObject, @unchecked Sendable {
     static var isTestOrSmokeRun: Bool {
         NSClassFromString("XCTestCase") != nil
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || testHost
             || CommandLine.arguments.contains("--launch-smoke")
+            || CommandLine.arguments.contains("--chat-bench")   // the benchmark reaches only the Ollama URL it is given
+    }
+
+    /// The app is a test host: XCTest's injection library is loaded. At launch this is the only sign of it (the test
+    /// bundle, and with it XCTestCase, loads after the first scene is built, and by then the library has cleared its
+    /// environment variables), so anything the app does while starting (the Keychain, the store) sees a test run.
+    static let testHost: Bool = (0..<_dyld_image_count()).contains { i in
+        _dyld_get_image_name(i).map { String(cString: $0).contains("XCTestBundleInject") } ?? false
     }
 
     static func makeDefault(defaults: UserDefaults = .standard) -> GameStoreService {

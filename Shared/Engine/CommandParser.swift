@@ -181,7 +181,8 @@ enum CommandParser {
     static let maxInput = 200
     /// Renames one plan may hold (the chief of staff's "rename every colony…").
     static let maxRenames = 20
-    static let maxTargets = 4
+    /// 3.39.0: 12 (was 4): the chief of staff names a coalition, and "A, B and C" is one order.
+    static let maxTargets = 12
     /// Targets one plan may hold when a region name expands to its nations.
     static let maxRegionTargets = 80
 
@@ -217,15 +218,22 @@ enum CommandParser {
     /// Polite or framing words in front of an order.
     static let prefixes = ["please", "i want to", "i would like to", "i d like to", "id like to", "let us", "lets", "let s",
                            "we should", "we will", "go ahead and", "now", "immediately", "order", "i order", "we",
-                           "i", "you", "the president orders", "mr president", "computer"]
+                           "i", "you", "the president orders", "mr president", "computer",
+                           // 3.39.0
+                           "change the plan", "i need to", "we need to", "i want you to", "i need you to", "can you", "could you", "would you",
+                           "just", "then", "ok", "okay", "try to", "try", "i wish to", "we must", "i must", "kindly",
+                           "chief", "have us", "make us"]
 
     /// Verb phrases, matched at the start of the command (longest first).
     static let phrases: [(String, CommandVerb)] = {
         let table: [CommandVerb: [String]] = [
             .attack: ["attack", "strike", "hit", "assault", "launch an attack on", "launch an attack against", "launch attack on",
-                      "launch an offensive against", "launch an offensive on", "offensive against", "go after", "destroy"],
+                      "launch an offensive against", "launch an offensive on", "offensive against", "go after", "destroy",
+                      // 3.39.0
+                      "take over", "conquer", "seize", "annex", "crush", "wipe out"],
             .declareWar: ["declare war on", "declare war against", "declare war", "go to war with", "go to war against",
-                          "start a war with", "start war with", "wage war on", "wage war against"],
+                          "start a war with", "start war with", "wage war on", "wage war against",
+                          "declare war with", "start a war against", "start a war on", "wage war with", "fight"],
             .invade: ["invade", "ground invasion of", "send troops into", "send the army into", "send army into",
                       "march on", "march into", "occupy"],
             .airStrike: ["air strike on", "air strike against", "air strikes on", "air strike", "airstrike", "airstrikes on",
@@ -240,7 +248,15 @@ enum CommandParser {
                     "launch a nuclear strike against", "launch nukes at", "launch nukes on", "launch nukes", "launch nuclear weapons at",
                     "launch missiles at", "fire nukes at", "tactical nuke", "use nukes on", "use nuclear weapons on"],
             .ally: ["ally with", "form an alliance with", "form alliance with", "alliance with", "make an alliance with",
-                    "join an alliance with", "sign a defense pact with", "defensive pact with", "mutual defense with", "ally"],
+                    "join an alliance with", "sign a defense pact with", "defensive pact with", "mutual defense with", "ally",
+                    // 3.39.0: the ways a President actually says it
+                    "start an alliance with", "start alliances with", "start alliance with", "become allies with", "become an ally of",
+                    "become an ally with", "become allied with", "becoming an ally with", "becoming allies with", "propose an alliance with",
+                    "propose an alliance to", "propose becoming an ally with", "propose becoming allies with", "propose alliance with",
+                    "form alliances with", "make alliances with", "seek an alliance with", "seek alliance with", "enter an alliance with",
+                    "sign an alliance with", "build an alliance with", "create an alliance with", "offer an alliance to", "allies with",
+                    "ally ourselves with", "ally us with", "join forces with", "team up with", "make allies of", "make an ally of",
+                    "get an alliance with", "alliances with"],
             .leaveAlliance: ["leave the alliance with", "leave alliance with", "break the alliance with", "break alliance with",
                              "end the alliance with", "end alliance with"],
             .peace: ["make peace with", "peace with", "sue for peace with", "sign a peace treaty with", "peace treaty with",
@@ -356,6 +372,68 @@ enum CommandParser {
         return CommandIntent(verb: verb, targets: targets, forces: forces)
     }
 
+    // MARK: 3.39.0: orders inside a sentence, and the President's go-ahead
+
+    static let hedges: Set<String> = ["if", "should", "would", "could", "what", "why", "how", "when", "whether", "not", "never", "dont", "don",
+                                      "unless", "maybe", "perhaps", "think", "consider", "about", "avoid", "stop", "cancel", "who",
+                                      "summary", "status", "tell", "give", "show", "explain", "report", "list", "describe", "happened",
+                                      "going", "is", "are", "was", "were", "did", "does", "do", "has", "have", "had", "which", "where",
+                                      "then", "after", "before", "until", "instead", "or"]
+
+    /// An order that starts mid-sentence ("Use all available forces to start a war with the United States"): the verb
+    /// phrase is found wherever it sits and the forces are read from the whole text. Nil for anything hedged or asked.
+    static func embeddedOrder(_ raw: String) -> CommandIntent? {
+        guard !raw.contains("?") else { return nil }
+        let text = normalize(sanitize(raw))
+        let words = text.split(separator: " ").map(String.init)
+        guard words.count >= 3, words.count <= 40, hedges.isDisjoint(with: words) else { return nil }
+        let padded = " " + text + " "
+        // The longest phrase of at least two words (one-word verbs like "aid" or "free" read wrongly mid-sentence).
+        for (phrase, _) in phrases where phrase.contains(" ") {
+            guard let r = padded.range(of: " " + phrase + " "), r.lowerBound != padded.startIndex else { continue }
+            let tail = String(padded[r.lowerBound...]).trimmingCharacters(in: .whitespaces)
+            guard var intent = parseOrder(tail), !intent.targets.isEmpty else { return nil }
+            let lead = parseForces(String(padded[..<r.lowerBound]) + " ")
+            if lead.all { intent.forces.all = true }
+            if intent.forces.nuclear == nil { intent.forces.nuclear = lead.nuclear }
+            intent.forces.ground = intent.forces.ground ?? lead.ground
+            intent.forces.air = intent.forces.air ?? lead.air
+            intent.forces.naval = intent.forces.naval ?? lead.naval
+            return intent
+        }
+        return nil
+    }
+
+    /// The text carries an order phrase somewhere and isn't a question: the chief of staff owes a card or a reason.
+    static func soundsLikeOrder(_ raw: String) -> Bool {
+        guard !raw.contains("?") else { return false }
+        let text = normalize(sanitize(raw))
+        if questionStarts.contains(where: { text == $0 || text.hasPrefix($0 + " ") }) { return false }
+        // An order from its first word ("Put sanctions on the nuclear powers that are hostile to us") is one whatever follows.
+        if parseOrder(text) != nil { return true }
+        guard hedges.subtracting(["then", "after", "before", "or", "instead"]).isDisjoint(with: text.split(separator: " ").map(String.init)) else { return false }
+        let padded = " " + text + " "
+        return phrases.contains { $0.0.count >= 4 && padded.contains(" " + $0.0 + " ") }
+    }
+
+    enum Nod: Equatable { case go, cancel }
+
+    static let goWords: Set<String> = ["execute", "do it", "do it then", "yes", "yes do it", "go", "go ahead", "confirm", "confirmed", "proceed",
+                                       "make it so", "approved", "approve", "send it", "launch", "do that", "yep", "ok", "okay", "ok do it",
+                                       "execute it", "execute that", "execute the plan", "execute the order", "execute all", "run it",
+                                       "carry it out", "authorized", "authorize", "so ordered", "affirmative", "y", "please do it", "do so",
+                                       "press execute", "green light", "sign it", "issue it", "issue the order", "please execute", "yes execute"]
+    static let cancelWords: Set<String> = ["cancel", "cancel it", "cancel that", "never mind", "nevermind", "scrap it", "scrap that", "abort",
+                                           "belay that", "no", "stand down", "forget it", "cancel the plan", "cancel the order", "negative"]
+
+    /// "execute", "do it", "yes": the President's go-ahead in words; "cancel", "never mind": the opposite.
+    static func nod(_ raw: String) -> Nod? {
+        let t = normalize(sanitize(raw))
+        if goWords.contains(t) { return .go }
+        if cancelWords.contains(t) { return .cancel }
+        return nil
+    }
+
     /// Words that mean the President's own country in a rename ("rename my country to …").
     static let selfNames: Set<String> = ["me", "my country", "my nation", "our country", "our nation", "us", "the country", "my own country",
                                          "this country", "my homeland", "our homeland", "home", "my state", "my people"]
@@ -386,6 +464,9 @@ enum CommandParser {
         return CommandIntent(verb: .rename, targets: [target], renames: [RenameRequest(target: target, name: name)])
     }
 
+    static let forceNamedGroups: Set<String> = ["nuclear powers", "nuclear states", "nuclear club", "nuclear nations", "nuclear armed states",
+                                                "nuclear armed nations", "nuclear armed powers", "nuclear power"]
+
     /// The names between the verb and the force clause: "madagascar", or "iran and iraq" → two.
     static func targetNames(in rest: String, verb: CommandVerb) -> [String] {
         var words = rest.split(separator: " ").map(String.init)
@@ -401,8 +482,35 @@ enum CommandParser {
             if words.first == "the", words.count > 1 { words.removeFirst() }
             break
         }
+        // 3.39.0: "all of the nations of South America", "every country in Europe", "everyone in Asia": the packing goes,
+        // the place stays. Only after a word that counts ("all", "every", "each", "everyone", "nations", "countries").
+        let quantifiers: Set<String> = ["all", "every", "each", "everyone", "everybody", "nations", "countries", "whole", "entire"]
+        let packing: Set<String> = ["all", "every", "each", "everyone", "everybody", "of", "the", "in", "nation", "nations", "country",
+                                    "countries", "whole", "entire", "continent", "independent", "single"]
+        let everyone: Set<String> = ["everyone", "everybody", "nations", "nation", "countries", "country"]
+        if let f = words.first, quantifiers.contains(f) {
+            var rest = words
+            var counted = false
+            while let w = rest.first, packing.contains(w) {
+                if everyone.contains(w) { counted = true }
+                rest.removeFirst()
+            }
+            let force: Set<String> = ["air", "naval", "navy", "army", "ground", "nuclear", "nukes", "troops", "forces", "conventional", "available", "our", "my"]
+            let clause: Set<String> = ["with", "using", "by", "but", "except", "excluding", "without", "now", "immediately"]
+            if rest.isEmpty || clause.contains(rest[0]) {
+                // "every nation", "everyone", "all countries with all forces": the whole world; "all" alone is a force word.
+                if counted { words = ["world"] + rest }
+            } else if !force.contains(rest[0]) {
+                words = rest
+            }
+        }
         var s = " " + words.joined(separator: " ") + " "
         for b in clauseBreaks { if let r = s.range(of: b) { s = String(s[..<r.lowerBound]) + " " } }
+        // 3.39.0: a group whose name starts with a force word ("sanction the nuclear powers") is a target, not a force clause.
+        let asGroup = s.trimmingCharacters(in: .whitespaces)
+        for lead in ["", "all ", "all the ", "every ", "all of the "] where asGroup.hasPrefix(lead) && forceNamedGroups.contains(String(asGroup.dropFirst(lead.count))) {
+            return [String(asGroup.dropFirst(lead.count))]
+        }
         // Force words that end the names without a preposition ("attack france all air").
         let stops: Set<String> = ["all", "every", "everything", "full", "air", "naval", "navy", "army", "ground", "nuclear", "nukes",
                                   "troops", "forces", "conventional", "non", "half", "now", "immediately", "today", "please", "right",

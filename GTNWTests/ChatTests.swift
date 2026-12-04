@@ -190,7 +190,7 @@ final class ChatUnitTests: XCTestCase {
         let msgs: [ChatWireMessage] = [.system("s"), .user("u"), .assistant("", [call]), .tool(id: "call_9", name: "country", content: "{}")]
         let o = ChatWireFormat.ollamaBody(msgs, tools: tools, model: "qwen3:8b", temperature: 0.3, maxTokens: 100)
         XCTAssertEqual((o["tools"] as? [Any])?.count, 2)
-        XCTAssertEqual(o["think"] as? Bool, false)
+        XCTAssertEqual(o["think"] as? Bool, true, "3.39.0: the reasoning goes to its own channel, not into the answer")
         XCTAssertEqual(ChatWireFormat.ollamaBody(msgs, tools: tools, model: "gpt-oss:120b", temperature: 0, maxTokens: 1)["think"] as? String, "low")
         let om = try XCTUnwrap(o["messages"] as? [[String: Any]])
         XCTAssertEqual(om[3]["tool_name"] as? String, "country")
@@ -780,5 +780,278 @@ final class ChatFrameTests: XCTestCase {
             let size = NSHostingController(rootView: card.frame(width: width)).sizeThatFits(in: CGSize(width: width, height: 20_000))
             XCTAssertLessThanOrEqual(size.width, width + 1, "\(theme)")
         }
+    }
+}
+
+// MARK: - 3.39.0: the chief of staff, second pass
+
+/// The conversations that went wrong in play (Japan, 1809: "Start an alliance with all of South America" answered with
+/// the model's reasoning, a card that was never there, and a typed EXECUTE that did nothing), and what was added.
+@MainActor
+final class ChiefOfStaff339Tests: XCTestCase {
+
+    private func staffLines(_ s: ChatSession) -> [String] { s.entries.filter { $0.role == .staff }.map(\.text) }
+
+    // MARK: Regions and groups
+
+    func testSouthAmericaIn1809HasNoNationAndTheChiefSaysWhy() async {
+        let e = CmdFixtures.engine(year: 1809, player: "JPN")
+        let model = ScriptedModel()
+        let s = ChatFixtures.session(e, model)
+        for text in ["Start an alliance with all of South America", "Become allies with all of the nations of South America"] {
+            await s.handle(text)
+            let reply = staffLines(s).last ?? ""
+            XCTAssertTrue(reply.contains("no independent nation in 1809"), reply)
+            XCTAssertTrue(reply.contains("liberate South America"), reply)
+            XCTAssertFalse(reply.lowercased().contains("execute"), "no card is promised: \(reply)")
+        }
+        XCTAssertNil(s.pendingPlan)
+        XCTAssertTrue(model.received.isEmpty, "answered from the board, with no model")
+    }
+
+    func testEuropeIn1809IsOneCardStrongestFirst() async throws {
+        let e = CmdFixtures.engine(year: 1809, player: "JPN")
+        let model = ScriptedModel()
+        let s = ChatFixtures.session(e, model)
+        await s.handle("Propose becoming an ally with all of europe")
+        let plan = try XCTUnwrap(s.pendingPlan.flatMap { s.plans[$0] }?.steps.first?.plan)
+        XCTAssertGreaterThan(plan.orders.count, 5)
+        XCTAssertFalse(plan.target.hasPrefix("Andorra"), "the powers that matter come first: \(plan.target)")
+        XCTAssertTrue(model.received.isEmpty)
+    }
+
+    func testThePresidentsOwnPhrasingsParse() {
+        let cases: [(String, CommandVerb, String)] = [
+            ("Start an alliance with all of South America", .ally, "south america"),
+            ("Become allies with all of the nations of South America", .ally, "south america"),
+            ("Propose becoming an ally with all of europe", .ally, "europe"),
+            ("Declare war with all of south america", .declareWar, "south america"),
+            ("form alliances with every country in Asia", .ally, "asia"),
+            ("take over Antarctica", .attack, "antarctica"),
+            ("sanction everyone", .sanction, "world"),
+            ("sanction all the nuclear powers", .sanction, "nuclear powers"),
+            ("sanction my enemies", .sanction, "my enemies"),
+            ("Change the plan: attack Japan with all conventional forces", .attack, "japan"),
+        ]
+        for (text, verb, target) in cases {
+            let i = CommandParser.parse(text)
+            XCTAssertEqual(i?.verb, verb, text)
+            XCTAssertEqual(i?.targets, [target], text)
+        }
+        XCTAssertEqual(CommandParser.parse("go to war with France")?.verb, .declareWar)
+        XCTAssertEqual(CommandParser.parse("attack france all air")?.targets, ["france"])
+    }
+
+    func testCollectiveNamesAndGroups() throws {
+        let gs = try XCTUnwrap(CmdFixtures.engine(year: 2025).gameState)
+        XCTAssertEqual(CommandTargets.region("all of the nations of South America"), .southAmerica)
+        XCTAssertEqual(CommandTargets.region("the South American countries"), .southAmerica)
+        XCTAssertEqual(CommandTargets.region("every European nation"), .europe)
+        XCTAssertNil(CommandTargets.region("France"))
+        func ids(_ name: String) -> Set<String> { Set(CommandTargets.group(name, in: gs)?.members.map(\.id) ?? []) }
+        XCTAssertTrue(ids("the nuclear powers").contains("RUS"))
+        XCTAssertFalse(ids("the nuclear powers").contains("USA"), "never the President's own nation")
+        XCTAssertTrue(ids("Latin America").isSuperset(of: ["BRA", "MEX"]))
+        XCTAssertFalse(ids("Latin America").contains("CAN"))
+        XCTAssertTrue(ids("Scandinavia").isSuperset(of: ["NOR", "SWE"]))
+        XCTAssertGreaterThan(ids("the world").count, 100)
+        XCTAssertEqual(ids("my allies"), Set(gs.getPlayerCountry()!.alliances.filter { id in gs.getCountry(id: id).map { !$0.isDestroyed && $0.territoryOf == nil } == true }))
+        XCTAssertNil(CommandTargets.group("France", in: gs))
+        XCTAssertEqual(CommandTargets.splitNames("Iran and Iraq", in: gs), ["iran", "iraq"])
+        XCTAssertEqual(CommandTargets.splitNames("France Spain and Italy", in: gs), ["france", "spain", "italy"])
+        XCTAssertNil(CommandTargets.splitNames("France", in: gs))
+        XCTAssertNil(CommandTargets.splitNames("Iran and Narnia", in: gs))
+    }
+
+    func testAListOfNationsIsOneCard() throws {
+        let e = CmdFixtures.engine(year: 2025)
+        guard case .plan(let p) = CmdFixtures.plan(e, "sanction Iran and Iraq") else { return XCTFail("no plan") }
+        XCTAssertEqual(Set(p.orders.map(\.target)), ["IRN", "IRQ"])
+        guard case .plan(let g) = CmdFixtures.plan(e, "send aid to Latin America") else { return XCTFail("no group plan") }
+        XCTAssertTrue(g.orders.contains { $0.target == "BRA" })
+    }
+
+    func testEraNamesGoOnTheChatCardAsNotes() throws {
+        let e = CmdFixtures.engine(year: 1809, player: "JPN")
+        let out = ChatTools.run("propose_orders", arguments: ["steps": [["verb": "ally", "targets": ["Germany", "Italy", "Russia"]]]], engine: e, planID: 1)
+        let step = try XCTUnwrap(out.plan?.steps.first)
+        let plan = try XCTUnwrap(step.plan, "three nations known by other names in 1809 are still one ready step: \(out.text)")
+        XCTAssertEqual(plan.orders.count, 3)
+        XCTAssertFalse(plan.warnings.filter { $0.text.contains("1809") }.isEmpty)
+    }
+
+    // MARK: The go-ahead in words
+
+    func testTypedExecuteRunsTheCard() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let s = ChatFixtures.session(e, ScriptedModel())
+        await s.handle("sanction Iran")
+        let id = try XCTUnwrap(s.pendingPlan)
+        await s.handle("execute")
+        XCTAssertEqual(s.plans[id]?.steps.first?.execution?.carried.count, 1)
+        XCTAssertNil(s.pendingPlan)
+        XCTAssertTrue(s.entries.last?.text.contains("pressed EXECUTE") == true)
+    }
+
+    func testTypedExecuteArmsANuclearCardFirst() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let s = ChatFixtures.session(e, ScriptedModel())
+        await s.handle("nuke Iran")
+        let id = try XCTUnwrap(s.pendingPlan)
+        await s.handle("do it")
+        XCTAssertTrue(s.isArmed(plan: id, step: nil))
+        XCTAssertNil(s.plans[id]?.steps.first?.execution, "one word never launches")
+        XCTAssertTrue(staffLines(s).last?.contains("armed") == true)
+        await s.handle("cancel")
+        XCTAssertNil(s.plans[id])
+    }
+
+    func testDoItWithNoCardHoldsTheModelToOne() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let model = ScriptedModel([ScriptedModel.call("propose_orders", ["steps": [ChatFixtures.step("sanction", "Iran")]]), .say("It is on the card.")])
+        let s = ChatFixtures.session(e, model)
+        await s.handle("do it")
+        XCTAssertNotNil(s.pendingPlan)
+        XCTAssertTrue(model.received.first?.last?.text.contains("no card is on the table") == true)
+        XCTAssertEqual(s.entries.first?.text, "do it", "the transcript keeps the President's words only")
+    }
+
+    func testWhatTheActionsDoNotReachCarriesOver() async throws {
+        let e = CmdFixtures.engine(year: 1809, player: "JPN")
+        let s = ChatFixtures.session(e, ScriptedModel())
+        await s.handle("ally with all of Europe")
+        let id = try XCTUnwrap(s.pendingPlan)
+        s.execute(plan: id)
+        let run = try XCTUnwrap(s.plans[id]?.steps.first?.execution)
+        XCTAssertFalse(run.notReached.isEmpty)
+        XCTAssertEqual(s.carryOver.first?.confirmedTargets, run.notReached.map(\.target))
+        XCTAssertTrue(s.entries.last?.text.contains("carried over") == true)
+        XCTAssertFalse(s.offerCarryOver(), "not before the turn moves on")
+        await s.handle("continue")
+        XCTAssertTrue(staffLines(s).last?.contains("No actions are left") == true)
+        e.gameState?.actionsUsedThisTurn = 0
+        await s.handle("continue")
+        let next = try XCTUnwrap(s.pendingPlan.flatMap { s.plans[$0] }?.steps.first?.plan)
+        XCTAssertEqual(next.orders.map(\.target), run.notReached.map(\.target))
+        XCTAssertTrue(s.carryOver.isEmpty)
+    }
+
+    // MARK: The model's reasoning never reaches the President
+
+    func testThinkingGoesToItsOwnChannel() {
+        XCTAssertEqual(ChatWireFormat.think("qwen3:30b-a3b") as? Bool, true, "asked not to think, qwen3 reasons into the answer")
+        XCTAssertEqual(ChatWireFormat.think("gemma3:27b", supported: false) as? Bool, false)
+        XCTAssertEqual(ChatWireFormat.think("gpt-oss:120b") as? String, "low")
+        XCTAssertEqual(ChatWireFormat.stripThinking("<think>The user wants…</think>We stand well."), "We stand well.")
+        XCTAssertEqual(ChatWireFormat.stripThinking("so the rules say…</think>\n\nWe stand well."), "We stand well.")
+        XCTAssertEqual(ChatWireFormat.stripThinking("We stand well.<think>and then"), "We stand well.")
+        XCTAssertEqual(ChatWireFormat.stripThinking("We stand well."), "We stand well.")
+        var acc = ChatStreamAccumulator()
+        XCTAssertEqual(acc.ollamaLine(#"{"message":{"role":"assistant","content":"","thinking":"Okay, the user wants an alliance."}}"#), "")
+        XCTAssertEqual(acc.ollamaLine(#"{"message":{"role":"assistant","content":"We stand well."},"done":true,"done_reason":"length"}"#), "We stand well.")
+        let r = acc.reply(source: "t")
+        XCTAssertEqual(r.text, "We stand well.")
+        XCTAssertTrue(r.truncated)
+    }
+
+    func testReasoningIsAskedAgainAndNeverShown() async {
+        let e = CmdFixtures.engine(year: 2025)
+        let thinking = "Okay, let's tackle this. The user wants an alliance. According to the rules, I can't guess. So the correct step is to check."
+        XCTAssertTrue(ChatGrounding.looksLikeReasoning(thinking))
+        XCTAssertFalse(ChatGrounding.looksLikeReasoning("We stand well with them. I would hold the fleet back for now."))
+        let model = ScriptedModel([.say(thinking), .say("We stand well.")])
+        var seen: [String] = []
+        let r = await ChatAgent(engine: e, client: model).reply(to: "How do we stand?", history: [], nextPlanID: { 1 }, onActivity: { seen.append($0) })
+        XCTAssertEqual(r.text, "We stand well.")
+        XCTAssertEqual(r.reasks, 1)
+        XCTAssertFalse(seen.contains { $0.contains("tackle") }, "the panel shows what he is doing, never the model's words")
+        // Still thinking out loud the second time: a plain line, not the scraps.
+        let stuck = ScriptedModel([.say(thinking), .say(thinking)])
+        let r2 = await ChatAgent(engine: e, client: stuck).reply(to: "How do we stand?", history: [], nextPlanID: { 1 })
+        XCTAssertFalse(r2.text.contains("tackle"))
+        XCTAssertTrue(r2.text.contains("Say it plainly"))
+    }
+
+    func testACardThatIsNotThereIsNeverReported() async {
+        let e = CmdFixtures.engine(year: 2025)
+        let claim = "Alliance with France proposed. Ready for your EXECUTE."
+        let model = ScriptedModel([.say(claim), ScriptedModel.call("propose_orders", ["steps": [ChatFixtures.step("ally", "France")]]), .say("It is on the card.")])
+        let r = await ChatAgent(engine: e, client: model).reply(to: "make them our friends", history: [], nextPlanID: { 1 })
+        XCTAssertEqual(r.plans.count, 1, "held to the card it reported")
+        let liar = ScriptedModel([.say(claim), .say(claim)])
+        let r2 = await ChatAgent(engine: e, client: liar).reply(to: "make them our friends", history: [], nextPlanID: { 1 })
+        XCTAssertTrue(r2.plans.isEmpty)
+        XCTAssertFalse(r2.text.contains("Ready for your EXECUTE"))
+        XCTAssertTrue(r2.text.contains("couldn't put that order on a card"))
+        // The model fails twice on an order the built-in reader can place: the President still gets the card.
+        let twice = ScriptedModel([.say(claim), .say(claim)])
+        let r4 = await ChatAgent(engine: e, client: twice).reply(to: "Fine. Propose becoming an ally with all of Europe.", history: [], expectsOrder: true, nextPlanID: { 1 })
+        XCTAssertEqual(r4.plans.last?.steps.first?.intent.verb, .ally)
+        XCTAssertGreaterThan(r4.plans.last?.steps.first?.plan?.orders.count ?? 0, 5)
+        // He looked the region up and still had no card: the President hears what the map says, not a canned line.
+        let old = CmdFixtures.engine(year: 1809, player: "JPN")
+        let looked = ScriptedModel([ScriptedModel.call("region", ["name": "South America"]), .say(claim), .say(claim)])
+        let r3 = await ChatAgent(engine: old, client: looked).reply(to: "make their continent our friends", history: [], nextPlanID: { 1 })
+        XCTAssertTrue(r3.text.contains("no independent nation in 1809"), r3.text)
+    }
+
+    func testARefusedOrderCarriesTheGamesReason() async {
+        let e = CmdFixtures.engine(year: 1809, player: "JPN")
+        let model = ScriptedModel([ScriptedModel.call("propose_orders", ["steps": [ChatFixtures.step("ally", "South America")]]), .say("Alliance with South America proposed.")])
+        let s = ChatFixtures.session(e, model)
+        await s.handle("Make their whole continent our friends")   // "their": past the fast path, to the model
+        let reply = staffLines(s).last ?? ""
+        XCTAssertTrue(reply.contains("no independent nation in 1809"), reply)
+        XCTAssertNil(s.entries.last?.planID, "a refused proposal has no card")
+    }
+
+    // MARK: New tools, the brief, an order inside a sentence
+
+    func testRegionRankingsAndBriefingTools() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        XCTAssertTrue(ChatTools.names.isSuperset(of: ["region", "rankings", "briefing"]))
+        let region = ChatTools.run("region", arguments: ["name": "South America"], engine: e)
+        XCTAssertFalse(region.isError)
+        XCTAssertTrue(region.text.contains("Brazil: relations"))
+        XCTAssertTrue(ChatTools.run("region", arguments: ["name": "Narnia"], engine: e).isError)
+        XCTAssertTrue(ChatTools.run("region", arguments: ["name": "the nuclear powers"], engine: e).text.contains("nuclear power"))
+        let old = ChatTools.run("region", arguments: ["name": "South America"], engine: CmdFixtures.engine(year: 1809, player: "JPN"))
+        XCTAssertTrue(old.text.contains("colonies_by_owner"), old.text)
+        let rank = ChatTools.run("rankings", arguments: ["by": "military", "count": 5], engine: e)
+        XCTAssertTrue(rank.text.contains("(you)") || rank.text.contains("your_rank"))
+        XCTAssertTrue(ChatTools.run("rankings", arguments: ["by": "relations"], engine: e).text.contains("bottom"))
+        let before = try ChatFixtures.saveBytes(e)
+        let model = ScriptedModel()
+        let s = ChatFixtures.session(e, model)
+        await s.handle("brief me")
+        XCTAssertTrue(staffLines(s).last?.contains("actions left") == true)
+        XCTAssertTrue(model.received.isEmpty)
+        XCTAssertEqual(try ChatFixtures.saveBytes(e), before, "lookups change nothing")
+    }
+
+    func testAnOrderInsideASentenceIsACard() async throws {
+        let text = "Use all available forces to start a war with The United States."
+        let i = try XCTUnwrap(CommandParser.embeddedOrder(text))
+        XCTAssertEqual(i.verb, .declareWar)
+        XCTAssertEqual(i.targets, ["united states"])
+        XCTAssertTrue(i.forces.all)
+        XCTAssertNil(CommandParser.embeddedOrder("Give me a summary of the sanctions on Iran"))
+        XCTAssertNil(CommandParser.embeddedOrder("Should we go to war with France?"))
+        XCTAssertFalse(CommandParser.soundsLikeOrder("How do we stand with France?"))
+        XCTAssertTrue(CommandParser.soundsLikeOrder("I want every last ship to blockade the ports of Cuba"))
+        XCTAssertTrue(CommandParser.soundsLikeOrder("Put sanctions on the nuclear powers that are hostile to us."))
+        let e = CmdFixtures.engine(year: 1863, player: "CSA")
+        let model = ScriptedModel()
+        let s = ChatFixtures.session(e, model)
+        await s.handle(text)
+        XCTAssertNotNil(s.pendingPlan)
+        XCTAssertTrue(model.received.isEmpty)
+    }
+
+    func testTheNodWords() {
+        XCTAssertEqual(CommandParser.nod("EXECUTE."), .go)
+        XCTAssertEqual(CommandParser.nod("please do it"), .go)
+        XCTAssertEqual(CommandParser.nod("never mind"), .cancel)
+        XCTAssertNil(CommandParser.nod("execute order 66 on France"))
     }
 }

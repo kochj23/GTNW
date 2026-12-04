@@ -70,7 +70,10 @@ struct GameStoreSettingsView: View {
     @State private var message = ""
     @State private var pasted = ""
     @State private var pasteRole = "gtnw"
-    @State private var hasPassword = KeychainGameStoreCredentials().password(account: GameStoreConfig.load().user) != nil
+    /// Read when the tab appears, not here: the Settings scene is built at launch, and a Keychain read in this
+    /// initializer ran on the main thread before the first window (and, in a build signed differently from the one
+    /// that stored the password, stopped the launch on the Keychain's permission dialog).
+    @State private var hasPassword = false
 
     var body: some View {
         Form {
@@ -114,6 +117,7 @@ struct GameStoreSettingsView: View {
         .padding()
         .frame(width: FontScale.w(520))
         .onAppear {
+            if !GameStoreService.isTestOrSmokeRun { hasPassword = KeychainGameStoreCredentials().password(account: config.user) != nil }
             portText = String(config.port)
             Task { counts = try? await store.local.counts() }
         }

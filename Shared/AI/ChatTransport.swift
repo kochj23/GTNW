@@ -50,6 +50,8 @@ struct ChatModelReply: Equatable, Sendable {
     var firstToken: TimeInterval?
     /// "Ollama · gpt-oss:120b".
     var source: String
+    /// The model ran out of tokens before it finished (the agent asks again, shorter).
+    var truncated = false
 }
 
 enum ChatClientError: Error, Equatable {
@@ -83,12 +85,15 @@ final class KitChatClient: ChatModelClient {
     /// The Ollama model; nil picks as described above.
     var ollamaModel: String?
     var temperature = 0.3
-    var maxTokens = 900
+    /// 3.39.0: a thinking model spends this on its reasoning too; 900 ran out before the order was ever proposed.
+    var maxTokens = 2_400
     /// Idle seconds before a streamed request gives up (a large model can take a while to load).
     var idleTimeout: TimeInterval = 180
 
     /// Ollama models found to have no tool support; they get the tools in the prompt from then on.
     private var promptedModels = Set<String>()
+    /// 3.39.0: Ollama models with no thinking channel (gemma3): asked without one from then on.
+    private var noThinkModels = Set<String>()
 
     init(ai: NovaAI? = nil, ollamaModel: String? = nil) {
         self.ai = ai ?? AppAI.shared
@@ -144,6 +149,9 @@ final class KitChatClient: ChatModelClient {
         case .ollama, .openAI:
             do {
                 return try await streamed(c, engine: engine, messages, tools: tools, onDelta: onDelta)
+            } catch let ChatHTTPError.status(400, body) where body.lowercased().contains("does not support thinking") {
+                noThinkModels.insert(c.model)
+                return try await respond(c, engine: engine, messages, tools: tools, onDelta: onDelta)
             } catch let ChatHTTPError.status(400, body) where body.lowercased().contains("does not support tools") {
                 // An Ollama model without tool support (gemma3): the tools go in the prompt instead, from now on.
                 promptedModels.insert(c.model)
@@ -225,7 +233,8 @@ final class KitChatClient: ChatModelClient {
         var req = try engine.chatRequest(c, base, stream: true)
         req.timeoutInterval = max(req.timeoutInterval, idleTimeout)
         let ollama = Self.wire(c) == .ollama
-        let body = ollama ? ChatWireFormat.ollamaBody(messages, tools: tools, model: c.model, temperature: temperature, maxTokens: maxTokens)
+        let body = ollama ? ChatWireFormat.ollamaBody(messages, tools: tools, model: c.model, temperature: temperature, maxTokens: maxTokens,
+                                                      think: ChatWireFormat.think(c.model, supported: !noThinkModels.contains(c.model)))
             : ChatWireFormat.openAIBody(messages, tools: tools, model: c.model, backend: c.backend, temperature: temperature, maxTokens: maxTokens)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let started = Date()
@@ -262,7 +271,7 @@ final class KitChatClient: ChatModelClient {
                                     timeout: max(engine.settings.timeout, 120), reasoning: false)
         let started = Date()
         let r = try await engine.complete(request)
-        var reply = ChatWireFormat.parsePrompted(r.text)
+        var reply = ChatWireFormat.parsePrompted(ChatWireFormat.stripThinking(r.text))
         reply.source = "\(c.backend.displayName) · \(c.model)"
         reply.firstToken = Date().timeIntervalSince(started)
         if !reply.text.isEmpty { onDelta(reply.text) }
@@ -287,7 +296,17 @@ enum ChatWireFormat {
         (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
     }
 
-    static func ollamaBody(_ messages: [ChatWireMessage], tools: [ChatToolSpec], model: String, temperature: Double, maxTokens: Int) -> [String: Any] {
+    /// 3.39.0: where the model's reasoning goes. A thinking model asked NOT to think (qwen3 with `think: false`) reasons
+    /// anyway and writes it into the answer, which is what the President saw; asked to think, it keeps the reasoning in
+    /// its own channel, which is never read. gpt-oss always reasons ("low" keeps it brief). A model with no thinking
+    /// channel refuses the request (HTTP 400) and is then asked without one.
+    static func think(_ model: String, supported: Bool = true) -> Any {
+        if model.lowercased().hasPrefix("gpt-oss") { return "low" }
+        return supported
+    }
+
+    static func ollamaBody(_ messages: [ChatWireMessage], tools: [ChatToolSpec], model: String, temperature: Double, maxTokens: Int,
+                           think: Any? = nil) -> [String: Any] {
         let msgs: [[String: Any]] = messages.map { m in
             switch m {
             case .system(let s): return ["role": "system", "content": String(s.prefix(maxMessage))]
@@ -299,8 +318,7 @@ enum ChatWireFormat {
             case .tool(_, let name, let content): return ["role": "tool", "tool_name": name, "content": String(content.prefix(maxMessage))]
             }
         }
-        // gpt-oss always reasons; "low" keeps it brief. Other models answer without a thinking pass.
-        let think: Any = model.lowercased().hasPrefix("gpt-oss") ? "low" : false
+        let think: Any = think ?? Self.think(model)
         return ["model": model, "stream": true, "think": think, "messages": msgs, "tools": toolsArray(tools),
                 "options": ["temperature": temperature, "num_predict": maxTokens] as [String: Any]]
     }
@@ -377,6 +395,20 @@ enum ChatWireFormat {
         return ChatModelReply(text: obj.isEmpty ? text : "", toolCalls: [], source: "")
     }
 
+    /// 3.39.0: reasoning a model wrote into its answer between think tags (servers that don't split the channels), an
+    /// unclosed block, or everything before a stray closing tag. Never shown, never sent back.
+    static func stripThinking(_ text: String) -> String {
+        var t = text
+        for (open, close) in [("<think>", "</think>"), ("<thinking>", "</thinking>"), ("<|channel|>analysis", "<|channel|>final<|message|>")] {
+            while let o = t.range(of: open) {
+                if let c = t.range(of: close, range: o.upperBound..<t.endIndex) { t.removeSubrange(o.lowerBound..<c.upperBound) }
+                else { t.removeSubrange(o.lowerBound..<t.endIndex) }
+            }
+            if let c = t.range(of: close, options: .backwards) { t.removeSubrange(t.startIndex..<c.upperBound) }
+        }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func argsText(_ v: Any?) -> String {
         if let s = v as? String { return s }
         guard let v, JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys]) else { return "{}" }
@@ -410,6 +442,8 @@ struct ChatStreamAccumulator {
     private(set) var text = ""
     private(set) var calls: [ChatToolCall] = []
     private(set) var done = false
+    /// The model stopped because it ran out of tokens.
+    private(set) var truncated = false
     /// OpenAI streams a call's arguments in pieces, by index.
     private var partial: [Int: (id: String, name: String, args: String)] = [:]
     var sawToolCall: Bool { !calls.isEmpty || !partial.isEmpty }
@@ -418,7 +452,7 @@ struct ChatStreamAccumulator {
     mutating func ollamaLine(_ line: String) -> String? {
         let o = ChatWireFormat.object(line)
         if let err = o["error"] as? String, !err.isEmpty { done = true; return nil }
-        if o["done"] as? Bool == true { done = true }
+        if o["done"] as? Bool == true { done = true; truncated = (o["done_reason"] as? String) == "length" }
         guard let m = o["message"] as? [String: Any] else { return nil }
         if let tc = m["tool_calls"] as? [[String: Any]] {
             for c in tc {
@@ -439,7 +473,7 @@ struct ChatStreamAccumulator {
         if payload == "[DONE]" { done = true; return nil }
         let o = ChatWireFormat.object(payload)
         guard let choice = (o["choices"] as? [[String: Any]])?.first else { return nil }
-        if choice["finish_reason"] as? String != nil { done = true }
+        if let why = choice["finish_reason"] as? String { done = true; truncated = why == "length" }
         let delta = (choice["delta"] as? [String: Any]) ?? (choice["message"] as? [String: Any]) ?? [:]
         if let tc = delta["tool_calls"] as? [[String: Any]] {
             for c in tc {
@@ -462,11 +496,11 @@ struct ChatStreamAccumulator {
         var all = calls + partial.keys.sorted().compactMap { k in
             partial[k].flatMap { $0.name.isEmpty ? nil : ChatToolCall(id: $0.id, name: $0.name, argumentsJSON: $0.args.isEmpty ? "{}" : $0.args) }
         }
-        var visible = text
+        var visible = ChatWireFormat.stripThinking(text)
         if all.isEmpty {
-            let (textCalls, rest) = ChatWireFormat.textToolCalls(text)
+            let (textCalls, rest) = ChatWireFormat.textToolCalls(visible)
             if !textCalls.isEmpty { all = textCalls; visible = rest }
         }
-        return ChatModelReply(text: visible, toolCalls: all, firstToken: nil, source: source)
+        return ChatModelReply(text: visible, toolCalls: all, firstToken: nil, source: source, truncated: truncated)
     }
 }

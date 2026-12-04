@@ -143,6 +143,27 @@ enum ChatGrounding {
                               "okay, so", "hmm", "not in the reports", "look it up with", "rewrite your message",
                               "propose_orders", "rule 1", "rule 2", "rule 3", "rule 4", "rule 5", "rule 6", "rule 7",
                               "rule 8"]
+    /// 3.39.0: phrases of a model thinking out loud ("Okay, let's tackle this. The rules say…"). Two of them, or one of
+    /// the openers, and the whole reply is its reasoning, not an answer: the agent asks again instead of showing scraps.
+    static let reasoningMarkers = ["okay, let", "ok, let", "let's tackle", "let's break", "let me think", "let me check", "the president wants",
+                                   "the user", "the assistant", "according to the rules", "the rules say", "the rules state", "the rules mention",
+                                   "so the correct", "so i need", "so maybe", "i need to", "i should", "first, i", "but the rules", "wait,",
+                                   "previous response", "previous attempts", "previous step", "i can't guess", "to be safe"]
+    static let reasoningOpeners = ["okay, let", "ok, let", "okay, the", "okay, so", "okay. ", "alright, let", "first, the rules", "hmm", "so, the", "let me "]
+
+    static func looksLikeReasoning(_ reply: String) -> Bool {
+        let l = reply.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if reasoningOpeners.contains(where: { l.hasPrefix($0) }) { return true }
+        return reasoningMarkers.filter { l.contains($0) }.count >= 2
+    }
+
+    /// 3.39.0: the reply says an order is on a card or ready to run. With no card on the table that is a false report.
+    static func claimsCard(_ reply: String) -> Bool {
+        let l = reply.lowercased()
+        return ["execute", "proposed", "on the card", "the card", "ready for your", "is ready", "awaiting your", "for your confirmation",
+                "confirm to proceed", "has been issued", "has been ordered"].contains { l.contains($0) }
+    }
+
     /// Whole words that only the model's own workings use.
     static let metaWords: Set<String> = ["tool", "tools", "function", "json", "prompt"]
 
