@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.40.0] - 2026-12-04 — Whose war
+
+Found in play (USA, twice): the game ended on "Earth is uninhabitable" for a President who had only signed alliances.
+Other nations' nuclear strikes had pushed global fallout past 500, and nothing on screen said so, before or after.
+
+### Added
+- **The fallout gauge.** Under the tab bar on every screen: global fallout against the 500 line, ELEVATED from half
+  way and CRITICAL from four fifths. The rule itself is unchanged.
+- **The after-action report.** The end screen says who fired at whom, when, and how the fallout climbed, with a
+  curve against the line and whether any of the strikes were yours.
+- **Mediation.** Any President can offer to mediate a war between two other nations: "mediate between India and
+  Pakistan", "mediate India" (its most dangerous war), the chief of staff, or Mediate Conflict on the menu. Both
+  sides must accept; each one's odds come from its relations with you. It costs an action either way.
+- **The chief of staff speaks first.** When the turn moves on and a war between other nations has the bomb in it,
+  or the fallout has crossed a line or climbed by 50, he says so once, with the order that would step in. The
+  warning also shows beside the gauge until you open the conversation.
+
+### Fixed
+- **Mediate Conflict did nothing.** It was on the menu and ended no war.
+- **"Getting to the office" for eight minutes.** A message sent while the model loads now waits 30 seconds, then
+  says the model is still loading and that plain orders work without it.
+- **The debrief credited other nations' land claims to the President.** "Antarctica was taken" appeared among the
+  decisions of a President who never went (the third place the 3.39.1 bug lived).
+
 ## [3.39.2] - 2026-12-04 — Not in JSON
 
 Found in play (USA, 1935): "Propose Peace Treaties with all countries in the Americas." came back as
