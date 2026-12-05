@@ -352,7 +352,7 @@ class VictoryChecker {
         }
 
         // Global radiation too high
-        if gameState.globalRadiation > 500 {
+        if gameState.globalRadiation > FalloutWatch.limit {
             return (true, "Earth is uninhabitable. Humanity extinct.")
         }
 

@@ -395,6 +395,12 @@ final class ChatSession: ObservableObject {
     /// The chat model is loading (the first message waits for it).
     @Published private(set) var warming = false
     private var warmTask: Task<Void, Never>?
+    /// 3.40.0: seconds a message waits for a model that is still loading before the President is told to carry on
+    /// without it (a 17 GB model on a slow disk kept "getting to the office" on screen for eight minutes).
+    var warmPatience: TimeInterval = 30
+    /// 3.40.0: the chief of staff's last unasked warning, shown beside the fallout gauge until the panel is opened.
+    @Published private(set) var alert: String?
+    private var fallout = FalloutWatch.Seen()
 
     weak var engine: GameEngine?
     /// The model client; tests inject a scripted one. Created on first use.
@@ -422,8 +428,25 @@ final class ChatSession: ObservableObject {
         plans = [:]
         armed = nil
         carryOver = []
+        alert = nil
+        fallout = FalloutWatch.Seen()
         entries = store?.load(gs) ?? []
     }
+
+    /// 3.40.0: the chief of staff speaks first. Called when a game comes up and when the turn moves on: a war between
+    /// other nations with the bomb in it, or fallout that has climbed, is said once, with what the President can do.
+    func watch(_ engine: GameEngine) {
+        attach(engine)
+        guard let gs = engine.gameState, !engine.spectating, let text = FalloutWatch.warning(gs, seen: &fallout) else { return }
+        append(.staff, text)
+        alert = text
+    }
+
+    /// The panel is open: the warning beside the gauge has been read.
+    func acknowledgeAlert() { alert = nil }
+
+    static let stillLoading = "I'm still on my way in: the model is loading, and a large one can take several minutes. "
+        + "Plain orders work without me: \"sanction Iran\", \"mediate between Chile and Argentina\", \"brief me\" or HELP. Ask me again in a minute."
 
     // MARK: 3.39.0: the go-ahead in words, carried-over orders, the brief
 
@@ -611,7 +634,10 @@ final class ChatSession: ObservableObject {
             ? text + "\n\n(The President says go ahead, but no card is on the table. Call propose_orders now for the order just discussed; if it cannot be an order, say why in one sentence.)"
             : text
         let c = modelClient()
-        await warmTask?.value   // a message sent while the model loads waits for it instead of timing out
+        // A message sent while the model loads waits for it, but only `warmPatience`: then the President is told, not left watching.
+        let deadline = Date().addingTimeInterval(warmPatience)
+        while warming, Date() < deadline, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if warming { append(.staff, Self.stillLoading); return }
         let agent = ChatAgent(engine: engine, client: c)
         let history = Array(self.history.dropLast())
         let r = await agent.reply(to: asked, history: history, expectsOrder: goAhead || CommandParser.soundsLikeOrder(text), nextPlanID: { [weak self] in

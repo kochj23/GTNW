@@ -618,6 +618,8 @@ enum ChatTools {
         // 3.37.0: the Holy See's statecraft, only when the President leads Vatican City (HolySee.swift).
         if HolySeeModel.isOffered(gs), category != "domestic" { d["holy_see"] = HolySeeCommands.toolRows(gs, full: category == "diplomatic") }
         else if category == nil || category == "all" { d["also_at_home"] = HomePlay.allCases.map(\.rawValue) }
+        // 3.40.0: any President may offer to mediate a war between two other nations.
+        if !HolySeeModel.isOffered(gs), category != "domestic" { d["peace_brokering"] = ["mediate (targets: the two nations at war with each other)"] }
         d["not_available_here"] = "Chemical and biological weapons, assassination, terror support and drug operations stay on the escalation ladder."
         if let t { d["target"] = t.name }
         return ok(d)

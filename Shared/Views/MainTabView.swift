@@ -84,7 +84,9 @@ struct MainTabView: View {
                 set: { if $0 == nil { electionShown = gameEngine.gameState?.shadow.lastElection?.date } })) { result in
                 ElectionNightView(result: result)
             }
-            .task(id: gameEngine.gameState != nil) { if gameEngine.gameState != nil { chat.warmUp() } }   // 3.35.0: load the chat model early
+            .task(id: gameEngine.gameState != nil) { if gameEngine.gameState != nil { chat.warmUp(); chat.watch(gameEngine) } }   // 3.35.0: load the chat model early
+            // 3.40.0: when the turn moves on, the chief of staff says so if a war has the bomb in it or the fallout has climbed.
+            .onChange(of: gameEngine.gameState?.turn) { _ in chat.watch(gameEngine) }
             .sheet(isPresented: $gameEngine.commandBoxOpen) {
                 ChatView(session: chat).environmentObject(gameEngine)
             }
@@ -119,6 +121,7 @@ struct MainTabView: View {
             VStack(spacing: 0) {
                 if gameEngine.spectating { SpectatorBar() }
                 GameTabBar(selection: $selectedTab)
+                FalloutGauge(gameState: gameState, chat: chat)
                 tabContent(selectedTab, gameState)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -130,9 +133,48 @@ struct MainTabView: View {
                         .tag(tab.tag)
                 }
             }
-            .safeAreaInset(edge: .top) { if gameEngine.spectating { SpectatorBar() } }
+            .safeAreaInset(edge: .top) {
+                VStack(spacing: 0) {
+                    if gameEngine.spectating { SpectatorBar() }
+                    FalloutGauge(gameState: gameState, chat: chat)
+                }
+            }
             #endif
         }
+    }
+}
+
+/// 3.40.0: the fallout gauge, on every tab: how far the world is from the line past which the game is lost for everyone,
+/// and the chief of staff's last unasked warning (click it to talk to him).
+struct FalloutGauge: View {
+    @ObservedObject var gameState: GameState
+    @ObservedObject var chat: ChatSession
+    @EnvironmentObject var gameEngine: GameEngine
+
+    var body: some View {
+        let r = gameState.globalRadiation, level = FalloutWatch.level(r)
+        let color = level == .critical ? GTNWColors.terminalRed : level == .elevated ? GTNWColors.terminalAmber : GTNWColors.terminalGreen
+        HStack(spacing: FontScale.of(8)) {
+            Text(verbatim: "☢ FALLOUT \(r)/\(FalloutWatch.limit)" + (level == .critical ? " · CRITICAL" : level == .elevated ? " · ELEVATED" : ""))
+                .font(ThemeFont.mono(11, .bold)).foregroundColor(color)
+                .fixedSize()
+            ProgressView(value: FalloutWatch.share(r)).tint(color).frame(width: FontScale.w(140))
+                .accessibilityHidden(true)
+            if let alert = chat.alert {
+                Button { gameEngine.commandBoxOpen = true } label: {
+                    Text(verbatim: "CHIEF OF STAFF: \(alert)").font(ThemeFont.mono(11)).foregroundColor(GTNWColors.neonCyan)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .buttonStyle(.plain)
+                .help("Open the conversation with your chief of staff")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 3)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(0.35))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Global fallout \(r) of \(FalloutWatch.limit)")
     }
 }
 

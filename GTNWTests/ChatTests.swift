@@ -213,6 +213,15 @@ final class ChatUnitTests: XCTestCase {
     }
 }
 
+/// A model that takes its time loading and is never asked anything.
+@MainActor
+final class SlowToArrive: ChatModelClient {
+    func respond(_ messages: [ChatWireMessage], tools: [ChatToolSpec], onDelta: @escaping @MainActor (String) -> Void) async throws -> ChatModelReply {
+        throw ChatClientError.unavailable("not asked in this test")
+    }
+    func warm() async { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+}
+
 // MARK: - Integration (the agent loop with a scripted model)
 
 @MainActor
@@ -313,6 +322,37 @@ final class ChatIntegrationTests: XCTestCase {
         await s.handle("How are things with France?")
         XCTAssertFalse(s.entries.contains { $0.text.contains("keywords") }, "\(s.entries.map(\.text))")
         XCTAssertNil(ChatAgent.bareJSON("Relations are good {so far}."))
+    }
+
+    /// 3.40.0: the chief of staff speaks first, once, when a war between other nations has the bomb in it.
+    func testTheChiefOfStaffSpeaksFirst() throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let s = ChatFixtures.session(e, ScriptedModel())
+        s.watch(e)
+        XCTAssertNil(s.alert, "a quiet world: \(s.entries.map(\.text))")
+        let gs = try XCTUnwrap(e.gameState)
+        for (x, y) in [("RUS", "CHN"), ("CHN", "RUS")] { gs.countries[try XCTUnwrap(gs.countries.firstIndex { $0.id == x })].atWarWith.insert(y) }
+        gs.activeWars.append(War(aggressor: "RUS", defender: "CHN", startTurn: gs.turn))
+        s.watch(e)
+        XCTAssertEqual(s.entries.last?.role, .staff)
+        XCTAssertEqual(s.alert, s.entries.last?.text)
+        let said = s.entries.count
+        s.watch(e)
+        XCTAssertEqual(s.entries.count, said, "said once")
+        s.acknowledgeAlert()
+        XCTAssertNil(s.alert)
+    }
+
+    /// 3.40.0 regression: a message sent while the model loads waited as long as the load took (eight minutes in play).
+    func testAMessageDoesNotWaitForeverForTheModel() async throws {
+        let e = CmdFixtures.engine(year: 2025)
+        let s = ChatSession(engine: e, client: SlowToArrive(), store: nil)
+        s.attach(e)
+        s.warmPatience = 0.2
+        s.warmUp()
+        await s.handle("How are things with France?")
+        XCTAssertEqual(s.entries.last?.text, ChatSession.stillLoading)
+        XCTAssertFalse(s.busy)
     }
 
     func testFollowUpsSeeTheConversation() async throws {

@@ -431,8 +431,12 @@ final class HolySeeCommandTests: XCTestCase {
             XCTAssertFalse(all.contains("holy_see"), id)
             XCTAssertFalse(all.contains("appealForPeace"), id)
             R337E.dispute(gs, "ARG", "CHL")
-            if case .rejected(let why) = CmdFixtures.plan(e, "mediate between Chile and Argentina") {
+            if case .rejected(let why) = CmdFixtures.plan(e, "host peace talks between Chile and Argentina") {
                 XCTAssertTrue(why.contains("Only the Holy See"), why)
+            } else { XCTFail(id) }
+            // 3.40.0: any President may mediate a war (WorldPolitics, `Mediation`); a dispute short of war is still the Holy See's.
+            if case .rejected(let why) = CmdFixtures.plan(e, "mediate between Chile and Argentina") {
+                XCTAssertTrue(why.contains("not at war"), why)
             } else { XCTFail(id) }
             XCTAssertTrue(e.holySeeProblem(HolySeeOrder(action: .appealForPeace))?.contains("Only the Holy See") ?? false)
             XCTAssertNil(e.runHolySee(HolySeeOrder(action: .addressUN), roll: 0))

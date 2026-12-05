@@ -2024,6 +2024,11 @@ extension GameEngine {
                 addLog("❌ No active war with \(getCountry(targetID)?.name ?? targetID) to end.", type: .error)
             }
             return
+        case .mediateConflict:
+            // 3.40.0: was a menu label that ended nothing. Mediates the target's most dangerous war.
+            if let other = Mediation.otherSide(gameState, of: targetID) { mediate(Mediation.order(targetID, other)) }
+            else { addLog("❌ \(getCountry(targetID)?.name ?? targetID) is in no war you could mediate.", type: .error) }
+            return
         case .leaveNATO:
             if !leaveAlliance(country: playerID, from: targetID) {
                 addLog("❌ No alliance with \(getCountry(targetID)?.name ?? targetID) to leave.", type: .error)

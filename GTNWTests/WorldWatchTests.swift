@@ -234,3 +234,109 @@ final class WorldWatchTests: XCTestCase {
         XCTAssertTrue(gs.shadow.ticker.contains { $0.text.contains("at war") })
     }
 }
+
+// MARK: - 3.40.0: the fallout watch, the after-action report, mediation
+
+@MainActor
+final class FalloutWatchTests: XCTestCase {
+    /// Put two computer-run nations at war, on good terms with the President.
+    private func war(_ e: GameEngine, _ a: String, _ b: String, relations: Int = 100) throws -> GameState {
+        let gs = try XCTUnwrap(e.gameState)
+        for (x, y) in [(a, b), (b, a)] {
+            let i = try XCTUnwrap(gs.countries.firstIndex { $0.id == x })
+            gs.countries[i].atWarWith.insert(y)
+            gs.countries[i].diplomaticRelations[gs.playerCountryID] = relations
+        }
+        gs.activeWars.append(War(aggressor: a, defender: b, startTurn: gs.turn))
+        return gs
+    }
+
+    func testLevels() {
+        XCTAssertEqual(FalloutWatch.level(0), .clear)
+        XCTAssertEqual(FalloutWatch.level(FalloutWatch.limit / 2), .elevated)
+        XCTAssertEqual(FalloutWatch.level(FalloutWatch.limit * 4 / 5), .critical)
+        XCTAssertEqual(FalloutWatch.share(FalloutWatch.limit * 3), 1)
+    }
+
+    /// The end screen says whose strikes ended the world, and that none were the President's.
+    func testAfterActionNamesWhoFired() throws {
+        let gs = try XCTUnwrap(CmdFixtures.engine().gameState)
+        XCTAssertNil(FalloutWatch.summary(gs), "no strikes, no report")
+        gs.nuclearStrikes.append(NuclearStrike(attacker: "RUS", target: "CHN", warheadsUsed: 20, turn: 1, casualties: 1, radiationSpread: 200))
+        gs.nuclearStrikes.append(NuclearStrike(attacker: "CHN", target: "RUS", warheadsUsed: 31, turn: 2, casualties: 1, radiationSpread: 310))
+        gs.globalRadiation = 511
+        let s = try XCTUnwrap(FalloutWatch.summary(gs))
+        let rus = try XCTUnwrap(gs.getCountry(id: "RUS")?.name), chn = try XCTUnwrap(gs.getCountry(id: "CHN")?.name)
+        XCTAssertTrue(s.contains("\(chn) 310 (1 strike), \(rus) 200 (1 strike)"), s)
+        XCTAssertTrue(s.contains("None of them were yours"), s)
+        XCTAssertTrue(s.contains("other 1 came from weapons tests"), s)
+        XCTAssertEqual(FalloutWatch.timeline(gs).map(\.total), [200, 510])
+        gs.nuclearStrikes.append(NuclearStrike(attacker: gs.playerCountryID, target: "CHN", warheadsUsed: 1, turn: 3, casualties: 1, radiationSpread: 10))
+        XCTAssertFalse(try XCTUnwrap(FalloutWatch.summary(gs)).contains("None of them were yours"))
+    }
+
+    /// Regression: the debrief listed "Antarctica was taken" among the decisions of a President who never claimed it.
+    func testDebriefListsOnlyThePresidentsClaims() throws {
+        let gs = try XCTUnwrap(CmdFixtures.engine().gameState)
+        let italy = try XCTUnwrap(gs.getCountry(id: "ITA"))
+        gs.countries.append(CombatModel.claim(try XCTUnwrap(PreStateModel.template(Antarctica.id)), for: italy))
+        gs.shadow.claimDates[Antarctica.id] = gs.currentDate
+        XCTAssertFalse(Debrief.turningPoints(gs).contains { $0.text.contains("was taken") })
+    }
+
+    /// The chief of staff says it once, and again only when it has got worse.
+    func testWarningIsSaidOnceUntilItGetsWorse() throws {
+        let e = CmdFixtures.engine()
+        var seen = FalloutWatch.Seen()
+        XCTAssertNil(FalloutWatch.warning(try XCTUnwrap(e.gameState), seen: &seen), "a quiet world needs no warning")
+        let gs = try war(e, "RUS", "CHN")
+        let first = try XCTUnwrap(FalloutWatch.warning(gs, seen: &seen))
+        XCTAssertTrue(first.contains("is at war with") && first.contains("mediate between"), first)
+        XCTAssertNil(FalloutWatch.warning(gs, seen: &seen))
+        gs.nuclearStrikes.append(NuclearStrike(attacker: "RUS", target: "CHN", warheadsUsed: 26, turn: 1, casualties: 1, radiationSpread: 260))
+        gs.globalRadiation = 260
+        let second = try XCTUnwrap(FalloutWatch.warning(gs, seen: &seen))
+        XCTAssertTrue(second.contains(" struck ") && second.contains("260 of 500") && second.contains("halfway"), second)
+        // The order the chief of staff suggests is one the command box takes.
+        let hint = try XCTUnwrap(second.components(separatedBy: "\"").dropFirst().first)
+        guard case .plan(let plan) = e.planCommand(try XCTUnwrap(CommandParser.parse(hint), hint), source: .chat) else { return XCTFail(hint) }
+        XCTAssertEqual(Set([plan.orders.first?.target, plan.orders.first?.detail]), ["RUS", "CHN"])
+        gs.globalRadiation = 260 + FalloutWatch.warnStep - 1
+        XCTAssertNil(FalloutWatch.warning(gs, seen: &seen))
+        gs.globalRadiation = 400
+        XCTAssertTrue(try XCTUnwrap(FalloutWatch.warning(gs, seen: &seen)).contains("planet is lost"))
+    }
+
+    /// Mediation ends a war between two other nations when both accept, and costs the action either way.
+    func testMediationEndsTheWarWhenBothAccept() throws {
+        let e = CmdFixtures.engine()
+        let gs = try war(e, "IND", "PAK")
+        XCTAssertEqual(Mediation.odds(gs, "IND", "PAK"), 0.8 * 0.8, accuracy: 0.001)
+        XCTAssertFalse(e.runMediation(Mediation.order("IND", "PAK"), roll: 0.99), "both refuse on a bad roll")
+        XCTAssertTrue(gs.getCountry(id: "IND")?.atWarWith.contains("PAK") == true)
+        XCTAssertEqual(gs.actionsUsedThisTurn, 1)
+        XCTAssertTrue(e.runMediation(Mediation.order("IND", "PAK"), roll: 0))
+        XCTAssertFalse(gs.getCountry(id: "IND")?.atWarWith.contains("PAK") == true)
+        XCTAssertFalse(gs.getCountry(id: "PAK")?.atWarWith.contains("IND") == true)
+        XCTAssertFalse(gs.activeWars.contains { $0.aggressor == "IND" && $0.defender == "PAK" })
+        XCTAssertEqual(gs.conflictsMediated, 1)
+        XCTAssertNotNil(e.mediationProblem(Mediation.order("IND", "PAK")), "no war left to mediate")
+    }
+
+    /// "mediate between India and Pakistan" and "mediate India" both put the order on a card; our own war does not.
+    func testMediationFromTheCommandBox() throws {
+        let e = CmdFixtures.engine()
+        _ = try war(e, "IND", "PAK")
+        for targets in [["India", "Pakistan"], ["India"]] {
+            let out = ChatTools.run("propose_orders", arguments: ["steps": [["verb": "mediate", "targets": targets]]], engine: e, planID: 1)
+            let step = try XCTUnwrap(out.plan?.steps.first, out.text)
+            XCTAssertTrue(step.isReady, out.text)
+            XCTAssertEqual(step.plan?.orders.first, Mediation.order("IND", "PAK"))
+        }
+        XCTAssertTrue(ChatTools.run("actions", arguments: ["category": "diplomatic"], engine: e).text.contains("mediate"))
+        XCTAssertNotNil(e.mediationProblem(Mediation.order("USA", "PAK")))
+        XCTAssertNotNil(e.mediationProblem(Mediation.order("FRA", "DEU")), "not at war")
+        let typed = e.planCommand(try XCTUnwrap(CommandParser.parse("mediate between India and Pakistan")), source: .chat)
+        guard case .plan = typed else { return XCTFail("\(typed)") }
+    }
+}

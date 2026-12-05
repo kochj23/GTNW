@@ -56,6 +56,9 @@ struct VictoryScreen: View {
                 // Statistics
                 statsDisplay()
 
+                // 3.40.0: who fired, at whom, and how the fallout climbed to where it ended.
+                afterActionDisplay()
+
                 // 3.36.0: the last presidential election, state by state.
                 if !gameState.shadow.provinces.lastElection.isEmpty {
                     ElectionStateMap(gameState: gameState).padding(.horizontal, 40)
@@ -223,6 +226,44 @@ struct VictoryScreen: View {
             .border(AppSettings.terminalGreen, width: 1)
         }
     }
+
+    /// 3.40.0: the after-action report. Two games ended on "Earth is uninhabitable" with nothing to say whose war it was.
+    @ViewBuilder private func afterActionDisplay() -> some View {
+        if let summary = FalloutWatch.summary(gameState) {
+            let rows = FalloutWatch.timeline(gameState)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("AFTER-ACTION: THE FALLOUT")
+                    .font(.scaled(size: 16, weight: .bold, design: .monospaced))
+                    .foregroundColor(AppSettings.terminalAmber)
+                Text(verbatim: summary)
+                    .font(.scaled(size: 12, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                FalloutCurve(totals: rows.map(\.total))
+                    .frame(height: FontScale.of(110))
+                if rows.count > Self.afterActionRows {
+                    Text(verbatim: "The last \(Self.afterActionRows) of \(rows.count) strikes:")
+                        .font(.scaled(size: 11, design: .monospaced)).foregroundColor(AppSettings.terminalAmber)
+                }
+                ForEach(rows.suffix(Self.afterActionRows)) { r in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(verbatim: "\(r.date)  \(r.mine ? "YOU" : r.attacker) → \(r.target)")
+                            .foregroundColor(r.mine ? AppSettings.terminalAmber : AppSettings.terminalGreen)
+                        Spacer()
+                        Text(verbatim: "\(r.warheads) warhead\(r.warheads == 1 ? "" : "s")  +\(r.radiation)  total \(r.total)")
+                            .foregroundColor(r.total > FalloutWatch.limit ? AppSettings.terminalRed : .white.opacity(0.85))
+                    }
+                    .font(.scaled(size: 11, design: .monospaced))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: 860, alignment: .leading)
+            .padding(.horizontal, 40)
+        }
+    }
+
+    /// Strikes listed in the after-action report (the curve shows them all).
+    static let afterActionRows = 12
 
     private func statCard(_ label: String, value: String) -> some View {
         VStack(spacing: 5) {
@@ -590,4 +631,42 @@ struct WOPRSecretEndingView: View {
         onNewGame: {},
         onViewLeaderboard: {}
     )
+}
+
+/// 3.40.0: fallout from strikes, strike by strike, against the line past which the game is lost.
+struct FalloutCurve: View {
+    let totals: [Int]
+
+    /// The top of the chart: the line, or the total where it went past it.
+    private var top: Double { Double(max(totals.last ?? 0, FalloutWatch.limit)) * 1.1 }
+
+    private func curve(in size: CGSize) -> Path {
+        var p = Path()
+        let dx = size.width / CGFloat(max(totals.count, 1))
+        p.move(to: CGPoint(x: 0, y: size.height))
+        for (i, t) in totals.enumerated() {
+            let y = size.height * (1 - CGFloat(Double(t) / top))
+            p.addLine(to: CGPoint(x: CGFloat(i) * dx, y: y))        // the strike
+            p.addLine(to: CGPoint(x: CGFloat(i + 1) * dx, y: y))    // until the next one
+        }
+        return p
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let limitY = g.size.height * (1 - CGFloat(Double(FalloutWatch.limit) / top))
+            ZStack(alignment: .topLeading) {
+                Path { p in p.move(to: CGPoint(x: 0, y: limitY)); p.addLine(to: CGPoint(x: g.size.width, y: limitY)) }
+                    .stroke(AppSettings.terminalAmber, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                curve(in: g.size).stroke(AppSettings.terminalRed, lineWidth: 2)
+                Text(verbatim: "\(FalloutWatch.limit): uninhabitable")
+                    .font(.scaled(size: 10, design: .monospaced)).foregroundColor(AppSettings.terminalAmber)
+                    .offset(x: 4, y: max(0, limitY - FontScale.of(14)))
+            }
+        }
+        .background(Color.black.opacity(0.4))
+        .border(AppSettings.terminalGreen.opacity(0.5), width: 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Fallout from \(totals.count) strikes rose to \(totals.last ?? 0); the limit is \(FalloutWatch.limit)")
+    }
 }

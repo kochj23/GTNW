@@ -33,6 +33,7 @@ struct ChatView: View {
         .background(CommandBoxStyle.background)
         .onAppear {
             session.attach(gameEngine)
+            session.acknowledgeAlert()   // 3.40.0: the warning beside the gauge has been read
             session.warmUp()
             session.offerCarryOver()
             if !GameStoreService.isTestOrSmokeRun { DispatchQueue.main.async { focused = true } }

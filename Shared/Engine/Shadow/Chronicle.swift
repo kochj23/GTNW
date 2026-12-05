@@ -52,7 +52,10 @@ enum Debrief {
         for o in gs.shadow.outbreaks where o.engineered && o.by == gs.playerCountryID {
             out.append((280, "\(GameCalendar.format(o.started)): a pathogen released against \(gs.getCountry(id: o.origin)?.name ?? o.origin) crossed \(o.over.count + o.waves.count) borders."))
         }
-        for d in gs.shadow.claimDates.sorted(by: { $0.value < $1.value }).prefix(2) {
+        // 3.40.0: the President's own claims only. An AI nation's claim writes a date too, and "Antarctica was taken"
+        // was listed among the decisions of a President who had never been there.
+        for d in gs.shadow.claimDates.filter({ gs.getCountry(id: $0.key)?.territoryOf == gs.playerCountryID })
+            .sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }).prefix(2) {
             out.append((120, "\(GameCalendar.format(d.value)): \(gs.getCountry(id: d.key)?.name ?? d.key) was taken."))
         }
         return out.map { (weight: $0.0, text: $0.1) }.sorted { $0.weight > $1.weight }
@@ -119,6 +122,116 @@ enum Debrief {
         if let trial = Consequences.trial(gs) { out.append(trial) }   // 3.36.0
         return out
     }
+}
+
+// MARK: - Fallout watch (3.40.0)
+
+/// Who put the radiation in the air and how close the world is to the line. The line is the old rule
+/// (`ScoringSystem.checkDefeat`): past `limit` the game is lost for everyone, whoever fired.
+enum FalloutWatch {
+    static let limit = 500
+    static let elevatedShare = 0.5, criticalShare = 0.8
+    /// A rise this large since the chief of staff last spoke is worth saying again.
+    static let warnStep = 50
+
+    enum Level: Int, Comparable {
+        case clear, elevated, critical
+        static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    static func share(_ radiation: Int) -> Double { min(1, max(0, Double(radiation) / Double(limit))) }
+    static func level(_ radiation: Int) -> Level {
+        let s = Double(radiation) / Double(limit)
+        return s >= criticalShare ? .critical : s >= elevatedShare ? .elevated : .clear
+    }
+
+    /// One strike, with the fallout from strikes so far.
+    struct Entry: Identifiable, Equatable {
+        let id: Int
+        let date: String
+        let attacker: String, target: String
+        let warheads: Int, radiation: Int, total: Int
+        let mine: Bool
+    }
+
+    static func timeline(_ gs: GameState) -> [Entry] {
+        var total = 0
+        return gs.nuclearStrikes.enumerated().map { i, s in
+            total += s.radiationSpread
+            return Entry(id: i, date: gs.dateLabel(forTurn: s.turn), attacker: gs.getCountry(id: s.attacker)?.name ?? s.attacker,
+                         target: gs.getCountry(id: s.target)?.name ?? s.target, warheads: s.warheadsUsed, radiation: s.radiationSpread,
+                         total: total, mine: s.attacker == gs.playerCountryID)
+        }
+    }
+
+    /// Fallout by who fired, most first.
+    static func byAttacker(_ gs: GameState) -> [(name: String, radiation: Int, strikes: Int, mine: Bool)] {
+        Dictionary(grouping: gs.nuclearStrikes, by: \.attacker).map { id, list in
+            (name: gs.getCountry(id: id)?.name ?? id, radiation: list.reduce(0) { $0 + $1.radiationSpread }, strikes: list.count,
+             mine: id == gs.playerCountryID)
+        }.sorted { ($1.radiation, $0.name) < ($0.radiation, $1.name) }
+    }
+
+    /// The after-action report in one paragraph, or nil when no one has fired.
+    static func summary(_ gs: GameState) -> String? {
+        let who = byAttacker(gs)
+        guard !who.isEmpty else { return nil }
+        let fired = who.reduce(0) { $0 + $1.radiation }, strikes = gs.nuclearStrikes.count
+        var s = "Global fallout stands at \(gs.globalRadiation). Past \(limit) the planet is lost, whoever fired. "
+        s += "\(strikes) nuclear strike\(strikes == 1 ? "" : "s") put \(fired) of it in the air: "
+        s += who.prefix(5).map { "\($0.mine ? "you" : $0.name) \($0.radiation) (\($0.strikes) strike\($0.strikes == 1 ? "" : "s"))" }.joined(separator: ", ") + "."
+        if !who.contains(where: \.mine) { s += " None of them were yours." }
+        if gs.globalRadiation > fired { s += " The other \(gs.globalRadiation - fired) came from weapons tests." }
+        return s
+    }
+
+    /// Wars between other nations where a side has the bomb: the ones that can end the game without the President.
+    static func nuclearWars(_ gs: GameState) -> [(a: Country, b: Country)] {
+        gs.activeWars.compactMap { w -> (a: Country, b: Country)? in
+            guard let a = gs.getCountry(id: w.aggressor), let b = gs.getCountry(id: w.defender), !a.isDestroyed, !b.isDestroyed,
+                  a.id != gs.playerCountryID, b.id != gs.playerCountryID, a.nuclearWarheads + b.nuclearWarheads > 0 else { return nil }
+            return a.nuclearWarheads >= b.nuclearWarheads ? (a, b) : (b, a)
+        }.sorted { ($1.a.nuclearWarheads, $0.a.id) < ($0.a.nuclearWarheads, $1.a.id) }
+    }
+
+    /// What the chief of staff has already told the President.
+    struct Seen: Equatable {
+        var radiation = 0
+        var strikes = 0
+        var wars: Set<String> = []
+    }
+
+    /// What the chief of staff walks in to say, unasked, or nil when nothing has changed enough: a new war with the
+    /// bomb in it, or fallout that crossed a line (or rose by `warnStep`) since the last time.
+    static func warning(_ gs: GameState, seen: inout Seen) -> String? {
+        guard !gs.gameOver else { return nil }
+        var parts: [String] = []
+        let wars = nuclearWars(gs)
+        let fresh = wars.filter { !seen.wars.contains(key($0.a.id, $0.b.id)) }
+        seen.wars = Set(wars.map { key($0.a.id, $0.b.id) })
+        let now = gs.globalRadiation
+        let rose = level(now) > level(seen.radiation) || now - seen.radiation >= warnStep
+        if rose {
+            let new = gs.nuclearStrikes.dropFirst(seen.strikes)
+            if let last = new.last {
+                let more = new.count - 1
+                parts.append("\(gs.getCountry(id: last.attacker)?.name ?? last.attacker) struck \(gs.getCountry(id: last.target)?.name ?? last.target) with nuclear weapons"
+                             + (more > 0 ? ", and there \(more == 1 ? "was 1 other strike" : "were \(more) other strikes") since we last spoke." : "."))
+            }
+            parts.append("Global fallout is \(now) of \(limit)." + (level(now) == .critical ? " Past \(limit) the planet is lost, for us too."
+                                                                     : level(now) == .elevated ? " That is past halfway to the point of no return." : ""))
+            seen.radiation = now
+            seen.strikes = gs.nuclearStrikes.count
+        }
+        for w in fresh.prefix(2) {
+            parts.append("\(w.a.name) (\(w.a.nuclearWarheads) warhead\(w.a.nuclearWarheads == 1 ? "" : "s")) is at war with \(w.b.name). If it goes nuclear the fallout lands on everyone.")
+        }
+        guard !parts.isEmpty else { return nil }
+        if let w = wars.first { parts.append("You can step in: say \"mediate between \(w.a.name) and \(w.b.name)\".") }
+        return parts.joined(separator: " ")
+    }
+
+    private static func key(_ a: String, _ b: String) -> String { [a, b].sorted().joined(separator: "|") }
 }
 
 enum Legends {

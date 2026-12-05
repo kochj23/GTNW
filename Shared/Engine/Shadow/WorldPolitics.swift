@@ -698,3 +698,104 @@ extension GameEngine {
         self.gameState = gs
     }
 }
+
+// MARK: - Mediation (3.40.0)
+
+/// The President as go-between in a war that is not his. Before 3.40.0 "Mediate Conflict" was on the menu and ended
+/// nothing; a President who only made friends had no lever against the war that poisoned the planet.
+enum Mediation {
+    /// One side's odds of accepting: its relations with the President (the Holy See's rule, `HolySeeModel.acceptOdds`).
+    static func acceptOdds(_ gs: GameState, _ x: String) -> Double {
+        let rel = gs.getCountry(id: x)?.diplomaticRelations[gs.playerCountryID] ?? 0
+        return min(0.9, max(0.1, 0.3 + Double(rel) / 200))
+    }
+
+    /// Both must accept.
+    static func odds(_ gs: GameState, _ a: String, _ b: String) -> Double { acceptOdds(gs, a) * acceptOdds(gs, b) }
+
+    /// The enemy a one-name order means: the one with the most warheads (then by id). Never the President.
+    static func otherSide(_ gs: GameState, of a: String) -> String? {
+        (gs.getCountry(id: a)?.atWarWith ?? []).filter { $0 != gs.playerCountryID }
+            .compactMap { gs.getCountry(id: $0) }.filter { !$0.isDestroyed }
+            .sorted { ($1.nuclearWarheads, $0.id) < ($0.nuclearWarheads, $1.id) }.first?.id
+    }
+
+    static func order(_ a: String, _ b: String) -> GameOrder {
+        GameOrder(kind: .action, target: a, action: PresidentialAction.mediateConflict.rawValue, detail: b)
+    }
+}
+
+extension GameEngine {
+    /// Why this mediation can't be offered, or nil.
+    func mediationProblem(_ o: GameOrder) -> String? {
+        guard let gs = gameState else { return "No game in progress." }
+        guard let a = gs.getCountry(id: o.target), !a.isDestroyed, let b = o.detail.flatMap({ gs.getCountry(id: $0) }), !b.isDestroyed else {
+            return "Name the two nations at war."
+        }
+        if a.id == gs.playerCountryID || b.id == gs.playerCountryID { return "That is your own war. Offer a ceasefire instead." }
+        if a.id == b.id { return "Name two different nations." }
+        return a.atWarWith.contains(b.id) || b.atWarWith.contains(a.id) ? nil : "\(a.name) and \(b.name) are not at war."
+    }
+
+    /// "mediate between Italy and Ethiopia", or "mediate Italy" (its most dangerous war).
+    func planMediation(_ intent: CommandIntent, source: CommandSource) -> CommandOutcome {
+        guard let gs = gameState else { return .rejected("Start a game first.") }
+        var ids: [String] = intent.confirmedTargets ?? []
+        if ids.isEmpty {
+            for raw in intent.targets.prefix(2) {
+                guard case .one(let t, _) = CommandTargets.resolve(raw, in: gs) else {
+                    return .rejected("No nation called \"\(String(CommandParser.sanitize(raw).prefix(40)))\" in \(gs.currentYear).")
+                }
+                ids.append(t.id)
+            }
+        }
+        if ids.count == 1, let other = Mediation.otherSide(gs, of: ids[0]) { ids.append(other) }
+        guard ids.count == 2 else {
+            return .rejected(ids.count == 1 ? "\(gs.getCountry(id: ids[0])?.name ?? ids[0]) is not at war with anyone you could mediate with."
+                                            : "Name the two nations at war.")
+        }
+        let o = Mediation.order(ids[0], ids[1])
+        if let p = mediationProblem(o) { return .rejected(p) }
+        let na = gs.getCountry(id: ids[0])?.name ?? ids[0], nb = gs.getCountry(id: ids[1])?.name ?? ids[1]
+        return .plan(CommandPlan(
+            title: "MEDIATE THE WAR", target: "\(na) and \(nb), \(gs.currentYear)", orders: [o],
+            committed: ["Offer yourself as go-between. If both accept, the war ends.",
+                        "Odds: about \(Int((Mediation.odds(gs, ids[0], ids[1]) * 100).rounded()))%, from both nations' relations with you "
+                        + "(\(na) \(Int((Mediation.acceptOdds(gs, ids[0]) * 100).rounded()))%, \(nb) \(Int((Mediation.acceptOdds(gs, ids[1]) * 100).rounded()))%)."],
+            heldBack: [], warnings: [], actionsNeeded: 1, actionsLeft: gs.actionsRemaining, source: source))
+    }
+
+    /// The order from the command box: the offer, and the action it costs either way.
+    @discardableResult
+    func runMediation(_ o: GameOrder, roll: Double? = nil) -> Bool {
+        guard mediationProblem(o) == nil else { return false }
+        let ended = mediate(o, roll: roll)
+        recordPlayerAction(rung: .social, hostile: false, detected: false)
+        completePlayerAction()
+        return ended
+    }
+
+    /// Offer the mediation. True when both sides accepted and the war ended.
+    @discardableResult
+    func mediate(_ o: GameOrder, roll: Double? = nil) -> Bool {
+        guard mediationProblem(o) == nil, let gs = gameState, let b = o.detail else { return false }
+        let a = o.target
+        let na = gs.getCountry(id: a)?.name ?? a, nb = gs.getCountry(id: b)?.name ?? b
+        let okA = (roll ?? gameRoll()) < Mediation.acceptOdds(gs, a), okB = (roll ?? gameRoll()) < Mediation.acceptOdds(gs, b)
+        if okA && okB {
+            makePeace(a, b)
+            for (x, y) in [(a, b), (b, a)] { modifyDiplomaticRelation(from: x, to: y, by: 20) }
+            for x in [a, b] { modifyDiplomaticRelation(from: x, to: gs.playerCountryID, by: 5) }
+            gs.conflictsMediated += 1
+            gs.shadow.moveApproval(2, because: "the peace brokered between \(na) and \(nb)")
+            gs.shadow.post("\(na) and \(nb) end their war after the President's mediation.", date: gs.currentDate, severity: 1)
+            addLog("🕊️ MEDIATION — \(na) and \(nb) accept your terms and end their war.", type: .info)
+        } else {
+            let refusers = [(okA, na), (okB, nb)].filter { !$0.0 }.map(\.1)
+            addLog("🕊️ MEDIATION REFUSED — \(refusers.joined(separator: " and ")) decline\(refusers.count == 1 ? "s" : "") your offer. The war goes on.", type: .warning)
+        }
+        self.gameState = gs
+        logPlayEvent("mediation", detail: ["first": a, "second": b, "accepted": okA && okB, "turn": gs.turn])
+        return okA && okB
+    }
+}

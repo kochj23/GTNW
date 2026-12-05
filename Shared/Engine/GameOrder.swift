@@ -198,6 +198,7 @@ extension GameEngine {
         if let n = nation, n.territoryOf == me.id, o.kind != .developLand { return "\(n.name) flies your own flag." }
         switch o.kind {
         case .action:
+            if o.presidentialAction == .mediateConflict { return mediationProblem(o) }   // 3.40.0: two nations, neither of them us
             guard let a = o.presidentialAction, OrderWhitelist.allows(a) else { return "That order is not one the command box can give." }
             guard nation != nil else { return "No nation to aim it at." }
             guard a.isAvailable(on: gs.currentDate, in: gs) else { return "\(a.rawValue) is not available in \(gs.currentYear)." }
@@ -243,6 +244,7 @@ extension GameEngine {
         switch o.kind {
         case .action:
             guard let a = o.presidentialAction else { return false }
+            if a == .mediateConflict { return runMediation(o) }   // 3.40.0
             var size: AttackSize?
             if !AttackSizing.kinds(for: a).isEmpty {
                 var s = AttackSizing.standard(a, in: gs)
